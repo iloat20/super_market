@@ -31,7 +31,9 @@ android {
         // release keystore 与 debug keystore 都试过，安装器一律报「签名冲突」。
         // 同包名 + 不同证书 = 永远装不上（除非用户手动卸载），换 appId 是唯一没有副作用的解法。
         val devChannel = (project.findProperty("devChannel") as String?)?.toBoolean() == true
-        applicationId = if (devChannel) "app.supermarket.compose.dev" else "app.supermarket.compose"
+        // dev 通道保持 `app.supermarket.dev`（手机上装的就是这版，同一把证书可覆盖升级）；
+        // 只有正式包换成新包名，避开旧 Flutter 包 `app.supermarket` 的签名冲突。
+        applicationId = if (devChannel) "app.supermarket.dev" else "app.supermarket.compose"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         // 与 Flutter 线保持单调：1.0.8 是 36，本版从 37 起
