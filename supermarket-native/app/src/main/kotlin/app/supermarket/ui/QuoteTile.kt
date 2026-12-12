@@ -109,42 +109,48 @@ fun QuoteTile(
                     if (onClick != null) role = Role.Button
                 },
         ) {
-            // 版式照原版：**左列「名称 + 代码」、右列「价格 + 涨跌」**。
-            // 价格右对齐顶到卡片右边，代码在名称下方一行灰字——这是这张卡最
-            // 容易被"顺手"改成「价格左、胶囊右」的地方，改了就不是原版了。
-            Row(modifier = Modifier.fillMaxWidth()) {
-                // weight(fill = true)：左列吃掉剩余宽度，右列才会真的贴到卡片右边
-                Column(modifier = Modifier.weight(1f)) {
-                    NameRow(stock, quote)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = stock.code,
-                        color = GlassPalette.inkSoft,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        style = LocalTextStyle.current.copy(
-                            fontFeatureSettings = "tnum",
-                        ),
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(horizontalAlignment = Alignment.End) {
-                    PriceText(quote)
-                    Spacer(Modifier.height(6.dp))
-                    ChangeBadge(quote)
-                }
+            // 版式：**两行对齐**（W30，用户口径「名称和代码要和股价、涨跌分别对齐」）。
+            // 之前是「左列 Column（名称+代码）/ 右列 Column（价格+涨跌）」两列各自排：
+            // 名称 18sp、价格 34sp，两列的内容基线天然错开，代码和涨跌胶囊也差半行。
+            // 现在改成两行，每行左右各一项、垂直居中对齐：
+            // 第一行 名称(+市场角标) ↔ 股价，第二行 代码 ↔ 涨跌胶囊。
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // weight(1f)：名称列吃掉剩余宽度，价格才会真的贴到卡片右边；长名字靠省略号让位
+                NameRow(stock, quote, Modifier.weight(1f))
+                Spacer(Modifier.width(10.dp))
+                PriceText(quote)
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stock.code,
+                    color = GlassPalette.inkSoft,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    style = LocalTextStyle.current.copy(
+                        fontFeatureSettings = "tnum",
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                ChangeBadge(quote)
             }
         }
     }
 }
 
 @Composable
-private fun NameRow(stock: StockConfig, quote: Quote) {
+private fun NameRow(stock: StockConfig, quote: Quote, modifier: Modifier = Modifier) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         // 不铺满：名称列要能「贴着代码/价格让位」，铺满会把角标顶到卡中间
-        modifier = Modifier,
+        modifier = modifier,
     ) {
         Text(
             text = stock.name,
