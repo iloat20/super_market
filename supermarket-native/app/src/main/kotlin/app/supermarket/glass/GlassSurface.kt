@@ -197,7 +197,6 @@ fun GlassSurface(
             fill = if (membraneOnHaze) fill else SolidColor(Color.Transparent),
             sweepOnAppear = sweepOnAppear,
             sweepDelayMs = sweepDelayMs,
-            membraneOnHaze = membraneOnHaze,
             content = content,
         )
         return

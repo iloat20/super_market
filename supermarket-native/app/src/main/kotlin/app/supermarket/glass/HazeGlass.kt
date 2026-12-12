@@ -86,14 +86,6 @@ val supportsGlassHaze: Boolean
 /** 色散强度 0..1：Clear 预设 0.04，库文档起步区间 0.1~0.25；110dp 高的卡片取下沿。 */
 internal const val GlassChromaticAberration = 0.18f
 
-/**
- * 卡面完全透明时补的那圈边光（W29）。
- *
- * 0.45 是降级路径「有 backdrop」时的同档强度，但真机上偏亮（用户 W29b：「边光低一点」），
- * 降到 0.30：只留左上一点受光和一圈能读出轮廓的极淡斜面，折射仍是主角。
- */
-internal const val GlassRimOnClearCard = 0.30f
-
 private const val FastMs = 140
 private const val MediumMs = 240
 
@@ -115,9 +107,14 @@ internal fun liquidGlassStyle(shape: RoundedCornerShape): GlassStyle =
         ambientResponse(0f)
         // 三、关掉绘制型暗带：它是按形状描的一圈固定暗色，读成「脏边」。
         edgeShadow(Color.Transparent)
-        // 四、2.2.0 新增的两个边缘通道，clear 预设默认开启，必须显式关 ——
-        // 否则就是那条 1dp 白边 + 外侧硬线（「塑料描边」的完整成因）。
-        rimHighlight(0f, 0.dp, 0f)
+        // 四、边缘通道（W31 修正）：**不再把 rimHighlight 归零**。
+        // W23~W30 归零的后果是库内没有边，只能靠我们自绘的 10dp 斜面补 ——
+        // 那是降级路径的几何（7 档 × 10dp + 16dp 柔尾），压在真机的折射上就是
+        // 「一条白带 + 一条暗带」，卡片整体读成白卡。用户三次反馈「不要白色 / 边光低一点」，
+        // 本质不是强度，是**带宽**：10dp 的白是面，1dp 的白才是边。
+        // 改用库自带的细边：0.9dp、只给上下沿（sides = 0），强度 0.5；
+        // 外侧硬线保持关闭（Clear 默认是黑 58%，那才是「塑料描边」）。
+        rimHighlight(0.5f, 0.9.dp, 0f)
         edgeOutline(Color.Transparent, 0.dp)
         chromaticAberrationStrength(GlassChromaticAberration)
         // 五、折射剖面（W26）：参考实现用 clear 默认值（strength 0.85 / 位移 56dp /
@@ -171,8 +168,6 @@ internal fun HazeGlassPanel(
     fill: Brush = SolidColor(Color.Transparent),
     sweepOnAppear: Boolean = false,
     sweepDelayMs: Int = 0,
-    /** 卡面是否完全不铺膜（W29：列表卡 = 纯透明玻璃，只留边光）。 */
-    membraneOnHaze: Boolean = true,
     isDark: Boolean = isSystemInDarkTheme(),
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -215,22 +210,7 @@ internal fun HazeGlassPanel(
                 if (fill != SolidColor(Color.Transparent)) drawRect(brush = fill)
                 drawContent()
             },
-        content = {
-            // W29：卡面完全透明之后，边界只剩库内折射；底已经换成哑光的径向渐变，
-            // 折射能把「弯」出来的色差很小，真机上会读成「没有卡」。
-            // 这里补一圈 0.45 强度的自绘边光（与降级路径有 backdrop 时同档），
-            // 只给左上受光 + 一圈极淡斜面，不加外沿发丝、不加投影 —— 目标是「玻璃边」，不是白描边。
-            if (membraneOnHaze) {
-                content()
-            } else {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .glassRim(radius = radius, intensity = GlassRimOnClearCard),
-                )
-                content()
-            }
-        },
+        content = content,
     )
 }
 
