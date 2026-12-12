@@ -102,9 +102,11 @@ internal fun liquidGlassStyle(shape: RoundedCornerShape): GlassStyle =
         // 一、不做色调偏移。白点 + 对比度两段在亮底上共抬约 15 级，并抹掉暗边。
         whitePoint(0f)
         contrast(0f)
-        // 二、关掉镜面高光与菲涅尔提亮（各管一圈亮边，缺一个另一条还在）。
-        specularIntensity(0f)
-        ambientResponse(0f)
+        // 二、镜面高光与菲涅尔：**不全关**（W32）。全关时卡面只剩折射，
+        // 而底色是哑光渐变、几乎没有可弯的内容，真机上就是「没有玻璃」。
+        // 库的这两个通道是 1dp 量级的方向光与边缘提亮，不是白面，给到默认的一半。
+        specularIntensity(0.34f)
+        ambientResponse(0.10f)
         // 三、关掉绘制型暗带：它是按形状描的一圈固定暗色，读成「脏边」。
         edgeShadow(Color.Transparent)
         // 四、边缘通道（W31 修正）：**不再把 rimHighlight 归零**。
@@ -210,7 +212,22 @@ internal fun HazeGlassPanel(
                 if (fill != SolidColor(Color.Transparent)) drawRect(brush = fill)
                 drawContent()
             },
-        content = content,
+        content = {
+            // W32：**1.4dp 的窄斜面**（不是 W14 的 10dp）。
+            // 纯折射在哑光底上读不出来，需要一圈方向性的厚度；但带宽必须收到「边」的量级，
+            // 否则就是白面（W31 的教训）。1.4dp + 2.6dp 柔尾，强度 0.85。
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .glassRim(
+                        radius = radius,
+                        intensity = 0.85f,
+                        bevel = 1.4.dp,
+                        feather = 2.6.dp,
+                    ),
+            )
+            content()
+        },
     )
 }
 

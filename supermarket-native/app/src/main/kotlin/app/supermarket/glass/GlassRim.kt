@@ -76,14 +76,19 @@ private const val FEATHER_STEPS = 3
  *
  * 路径（一条超椭圆 = 72 段折线，10 次 [PathOperation.Difference]）在
  * `drawWithCache` 里按尺寸算好；滚动、跳价只重放绘制命令，不重建几何。
+ *
+ * [bevel]/[feather] 是**带宽**，默认沿用降级路径的 10dp + 16dp 斜面（撑轮廓）。
+ * haze 路径必须收窄到 1~2dp：真机上背后有折射，宽斜面会变成「白面」而不是「边」（W31）。
  */
 fun Modifier.glassRim(
     radius: Dp,
     intensity: Float = 1f,
+    bevel: Dp = BevelWidth,
+    feather: Dp = BevelFeather,
 ): Modifier = drawWithCache {
     val radiusPx = radius.toPx()
-    val bevelPx = BevelWidth.toPx()
-    val featherPx = (BevelWidth + BevelFeather).toPx()
+    val bevelPx = bevel.toPx()
+    val featherPx = (bevel + feather).toPx()
 
     val bands = buildList {
         val bounds = this@drawWithCache.size
