@@ -86,6 +86,14 @@ val supportsGlassHaze: Boolean
 /** 色散强度 0..1：Clear 预设 0.04，库文档起步区间 0.1~0.25；110dp 高的卡片取下沿。 */
 internal const val GlassChromaticAberration = 0.18f
 
+/**
+ * 卡面完全透明时补的那圈边光（W29）。
+ *
+ * 0.45 是降级路径「有 backdrop」时的同档强度：再高一档就是 W19 被否的白光，
+ * 再低则哑光底上折射读不出来，卡片会「飘」成几行字。
+ */
+internal const val GlassRimOnClearCard = 0.45f
+
 private const val FastMs = 140
 private const val MediumMs = 240
 
@@ -163,6 +171,8 @@ internal fun HazeGlassPanel(
     fill: Brush = SolidColor(Color.Transparent),
     sweepOnAppear: Boolean = false,
     sweepDelayMs: Int = 0,
+    /** 卡面是否完全不铺膜（W29：列表卡 = 纯透明玻璃，只留边光）。 */
+    membraneOnHaze: Boolean = true,
     isDark: Boolean = isSystemInDarkTheme(),
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -205,7 +215,22 @@ internal fun HazeGlassPanel(
                 if (fill != SolidColor(Color.Transparent)) drawRect(brush = fill)
                 drawContent()
             },
-        content = content,
+        content = {
+            // W29：卡面完全透明之后，边界只剩库内折射；底已经换成哑光的径向渐变，
+            // 折射能把「弯」出来的色差很小，真机上会读成「没有卡」。
+            // 这里补一圈 0.45 强度的自绘边光（与降级路径有 backdrop 时同档），
+            // 只给左上受光 + 一圈极淡斜面，不加外沿发丝、不加投影 —— 目标是「玻璃边」，不是白描边。
+            if (membraneOnHaze) {
+                content()
+            } else {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .glassRim(radius = radius, intensity = GlassRimOnClearCard),
+                )
+                content()
+            }
+        },
     )
 }
 

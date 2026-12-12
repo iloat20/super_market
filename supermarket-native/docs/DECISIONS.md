@@ -823,3 +823,26 @@ SHA-256 `750B79CA8221794E40ED7ED13F99C8E08781DA7E630B1E59016221A60581A9E4`。
 实测底色像素：中心 `#F6F3EB`、中部 `#F3F0E7`、边角 `#EEEAE0`；`SPEC.md` 的
 `glass.palette.background` 同步为 `FFF5F2EA`；`GlassSurfaceRenderTest` 的亮芯阈值
 从 250 降到 244（旧阈值在深一档的底上会把整页判成零亮芯）。
+
+## §30 W29 — 列表卡去掉白膜，改「纯透明液玻 + 边光」
+
+用户口径：「卡片不要白色，要透明液体玻璃」。
+
+改动：`GlassSurface` 新增 `membraneOnHaze`（默认 true）。列表卡传 false ——
+haze 路径下不再铺 `GlassFills.card()` 的白膜，面板内部**与背景逐像素等价**，
+只保留库内折射（strength 0.98 / 位移 76dp / Edge 40dp / 细节 0.95）。
+
+补边光：卡面全透明后，哑光径向底上折射的色差很小，真机会读成「没有卡」。
+`HazeGlassPanel` 在 `membraneOnHaze = false` 时叠一圈自绘 `glassRim`，强度 0.45
+（与降级路径「有 backdrop」同档）：左上受光 + 一圈极淡斜面，无外沿发丝、无投影。
+
+弹层（详情 93% / 订阅 76%）仍走 `membraneOnHaze = true`：背后是列表文字，
+去掉膜会直接穿透，可不透明性换来的可读性不能丢。
+
+降级路径（API < 31）与渲染基线不受影响：它们本来就走 `RimGlassSurface`，
+`fill` 照旧铺 0.19~0.34 的白膜保证「有卡」。
+
+验证：303 单测 0 失败（基线像素未变，因为没有改降级路径）；dev 包
+1,671,863 B，SHA-256 `735846CBA76C0BAD09D76A8179AAEAA2CF62A3BFCA88BF7BCF641DDFF9479025`。
+真机观感待用户确认：若卡片「完全消失」，把 `GlassRimOnClearCard` 从 0.45 提到 0.6；
+若又出现白片感，说明是边光过强，反向调到 0.3。

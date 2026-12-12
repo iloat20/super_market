@@ -84,10 +84,13 @@ fun QuoteTile(
             .then(clickable),
         // W14：卡身竖向渐变 + 悬浮阴影 —— 原版卡片是「浮在底上的一块板」，
         // 平贴在同色底上的卡片无论边缘做多亮都读不成玻璃。
-        // 有真折射（haze / Kyant）时用更薄的白膜：厚度交给折射，白膜给厚了会把玻璃糊掉。
+        // W29：**真机上不再铺这层膜**（membraneOnHaze = false）：用户口径
+        // 「卡片不要白色，要透明液体玻璃」。fill 只剩两个用途：API < 31 的降级路径，
+        // 以及渲染基线（Robolectric 走不了 RuntimeShader）。
         fill = GlassFills.card(
             thin = LocalGlassHaze.current != null || LocalGlassBackdrop.current != null,
         ),
+        membraneOnHaze = false,
         // W26f：参考实现（milan-music 的整片玻璃）**没有投影** —— 液玻的立体感
         // 全交给边缘折射；「一圈亮边 + 一圈影子」是塑料卡的做法。
         shadow = 0.dp,

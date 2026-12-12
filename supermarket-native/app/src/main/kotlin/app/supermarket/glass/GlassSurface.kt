@@ -174,6 +174,14 @@ fun GlassSurface(
     haze: Boolean = true,
     sweepOnAppear: Boolean = false,
     sweepDelayMs: Int = 0,
+    /**
+     * haze 路径下要不要铺 [fill]（W29）。
+     *
+     * 列表卡传 false：用户口径「卡片不要白色，要透明液体玻璃」—— 卡面就是背景本身，
+     * 可见性只靠边缘折射 + 一圈 0.45 强度的边光。弹层（详情 / 订阅）保持 true：
+     * 背后是列表文字，必须有膜把字压掉。
+     */
+    membraneOnHaze: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val hazeState = LocalGlassHaze.current
@@ -186,9 +194,10 @@ fun GlassSurface(
             radius = radius,
             modifier = modifier,
             shadow = shadow,
-            fill = fill,
+            fill = if (membraneOnHaze) fill else SolidColor(Color.Transparent),
             sweepOnAppear = sweepOnAppear,
             sweepDelayMs = sweepDelayMs,
+            membraneOnHaze = membraneOnHaze,
             content = content,
         )
         return
