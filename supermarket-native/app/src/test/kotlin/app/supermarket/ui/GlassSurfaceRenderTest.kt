@@ -653,17 +653,18 @@ class GlassSurfaceRenderTest {
         }
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         view.draw(Canvas(bitmap))
-        val bright = countBrightPixels(bitmap, threshold = 250)
+        val bright = countBrightPixels(bitmap, threshold = BRIGHT_CORE_THRESHOLD)
         val dir = File("build/glass-baselines").apply { mkdirs() }
         val file = File(dir, "$name.png")
         file.outputStream().use {
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
         println("glass-baseline: ${file.absolutePath} (${w}x$h, bright=$bright)")
-        // 基线自检（冒烟，不是逐像素比对）：背景只有 240，涂白处 ≥250。
-        // W14 之后边缘是 10dp 渐变斜面、不再是 1.6dp 纯白亮芯，所以「接近纯白」
-        // 的像素数量本来就少；这里只守一条底线——玻璃层确实画上去了、
-        // 没被外层整圈裁掉。阈值 300 在斜面上会卡在噪声边缘（实测 299）。
+        // 基线自检（冒烟，不是逐像素比对）：数「比底色明显更亮」的像素，守一条底线 ——
+        // 玻璃层确实画上去了、没被外层整圈裁掉。
+        // W28 底从米黄 #FAF9F4 换成豆腐白 #F5F2EA（最暗通道 234），原来的绝对阈值 250
+        // 会把整页判成「零亮芯」；改成 [BRIGHT_CORE_THRESHOLD]=244：底色 234~240 不计数，
+        // 受光面（白 α0.16 压底上 ≈247）计数。minBright 仍是各场景的实测下限。
         check(bright >= minBright) { "$name: 亮芯像素只有 $bright，GlassRim 可能没生效" }
         return bitmap
     }
@@ -709,4 +710,10 @@ class GlassSurfaceRenderTest {
         return count
     }
 }
+
+/**
+ * 「亮芯」阈值（W28）：页面底 `#F5F2EA` 的最暗通道是 234，边缘受光面约 247。
+ * 取 244 把底色与受光面分开，同时留出 3 级抗锯齿噪声。
+ */
+private const val BRIGHT_CORE_THRESHOLD = 244
 

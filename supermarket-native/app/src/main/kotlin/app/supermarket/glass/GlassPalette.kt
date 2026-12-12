@@ -36,10 +36,10 @@ object GlassPalette {
     val action = Color(0xFF1A5FD0)
 
     /**
-     * 整页底色（W21 用户指定：「豆腐白」）。
+     * 整页底色（W28 用户改口径：「豆腐白偏中性」`#F5F2EA`）。
      *
-     * 不是纯白 #FFFFFF，也不是 v18 的米白 #F0EEE9：取一点点暖的豆腐色，
-     * 这样卡片的折射边与红绿字都不发灰。它同时是详情 93% 膜 / 订阅 76% 膜的基准色。
+     * 比纯白 `#FFFFFF` 压一档明度（OLED 上不刺眼），比 W26 的米黄 `#FAF9F4` 少一层黄；
+     * 同时是详情 93% 膜 / 订阅 76% 膜的基准色，卡片底膜与页面底必须同源。
      */
-    val background = Color(0xFFFAF9F4)
+    val background = Color(0xFFF5F2EA)
 }

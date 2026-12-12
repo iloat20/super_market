@@ -28,7 +28,7 @@
 | glass.palette.shadow | 1A213A5C | Flutter `glass.dart:62` |
 | glass.palette.shadowSoft | 0D213A5C | Flutter `glass.dart:63` |
 | glass.palette.action | FF1A5FD0 | **Kotlin 侧偏离**：Flutter 用 `#1D6BF3` 仅 4.07:1，改 `#1A5FD0` 得 5.04:1（见 §7-D1） |
-| glass.palette.background | FFFAF9F4 | 降级底色（调色板单一真值）。页面底是 AuroraBackground 的护眼米黄渐变 F6EFD6→FAF4E2→FCF7E9→FEFAF0（W26b，不选豆沙绿：本 App 绿=跌） |
+| glass.palette.background | FFF5F2EA | 降级底色（调色板单一真值）。页面底是 AuroraBackground 的豆腐白偏中性径向渐变 F6F3EB（中心）→F5F2EA→F0ECE0→EEEAE0（边角），哑光无纹理（W28，不选豆沙绿：本 App 绿=跌） |
 | glass.radius.card | 28 | Flutter `kGlassRadius = 28` |
 | glass.radius.sheet | 30 | 详情弹层专用（Flutter 弹层自绘 30） |
 | glass.radius.watchlist | 28 | Flutter `watchlist_sheet` 的 28，与卡片同值不同语义 |

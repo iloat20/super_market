@@ -11,28 +11,39 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.dp
+import kotlin.math.hypot
 
 /**
- * 极光底（W14 起）→ **暖黄到白的渐变底（W26）**。
+ * 页面底（W28）：**豆腐白偏中性 `#F5F2EA`**，中心稍亮、边缘稍暗。
  *
- * ## 这一版为什么推倒重来
+ * ## 这一版为什么又换
  *
- * 用户口径原话：「把背景色调成暖黄渐变成白色」。W14~W25 那套八团低饱和冷雾
- * （紫 / 粉 / 珊瑚 / 金）整层撤掉：颜色方向不对，任何加强都只是把冷色加得更浓。
+ * 用户口径：「背景色用首选：豆腐白偏中性，`#F5F2EA` / `#F4F1E8`；接近白但亮度压低一点，
+ * 不刺眼，红绿 K 线还能保持辨识度；纯色或极轻微渐变，**哑光无纹理**，中心稍亮、边缘稍暗」。
  *
- * 现在的结构只有三段：
- * 1. **底色**：竖向渐变 `#F6EFD6`（顶，护眼米黄）→ `#FAF4E2` → `#FCF7E9` → `#FEFAF0`（底，仍带暖）；
- * 2. **大雾**：4 团暖色雾（alpha 0.08~0.12），只负责打散渐变的「塑料感」，
- *    位置压在画面上半部，不改变「上黄下白」的读法；
- * 3. **细节雾**：10 团 110~240dp 的小雾铺满全高 —— 这是**折射的燃料**：
- *    `liquid-glass-kit` 的硬约束第三条要求背景在几十像素内有明暗变化，
- *    一条纯线性渐变在 110dp 的卡上仍然掰不出可感知的位移，尤其下半部已经接近纯白。
+ * W26 那套「护眼米黄 → 白」的竖向渐变整层撤掉：`#F6EFD6` 起手，整页读起来是「黄纸」，
+ * 跟中性的豆腐白不是一回事。
+ *
+ * 现在的结构只有三层，且都在中性色域里：
+ * 1. **底色**：径向渐变，中心 `#F7F4EC` → `#F5F2EA` → `#EEEADD` → `#EBE6D9`（边角），
+ *    圆心略高于画面中心（0.5, 0.36），所以「亮」落在列表上半部，四周自然压暗；
+ * 2. **大雾**：4 团**中性暖灰**雾（alpha 0.05~0.08），只打散渐变的「塑料感」，
+ *    不再引入琥珀/蜜桃色相；
+ * 3. **细节雾**：10 团 160~240dp 的小雾，alpha 压到 3%~5% —— 这是折射的燃料，
+ *    玻璃要「弯」，背后必须有几十像素尺度的明暗变化。
+ *
+ * ## 哑光的要求怎么落
+ *
+ * W26 那层 1px 纸纹（[GrainAlpha]）已按用户口径**关掉**（= 0）：那是真的纹理，
+ * 放大能看见横线。代价写清楚：折射边缘的「被挤细的纹」没有了，玻璃只剩模糊 + 边缘光，
+ * 更接近磨砂而不是液态。要找回那道纹，把 [GrainAlpha] 调回 0.02 即可，一行开关。
  *
  * ## 调法
  *
- * - 整层细节雾不要：`FINE_MIST_GAIN = 0`（玻璃只剩模糊 + 边缘一圈光）
- * - 暖黄不够黄 / 太白：改 [BaseStops] 的前两个色标，别去动雾
- * - 顶部太黄压住文字：把 0.00 那档 alpha 降到 0.85，或把 0.30 档整体下移
+ * - 想更白：把 [BaseStops] 三个色标整体 +3 级明度（`#F8F5EE` / `#F6F3EB` / `#F0ECE1`）
+ * - 想更灰：整体 -3 级（`#F2EFE6` / `#F0EDE3` / `#E8E3D6`）
+ * - 中心/边缘差得太明显：把 1.00 那档提亮，或把 [CENTER_RATIO] 的 y 往 0.5 挪
+ * - 整层雾不要：`MIST_GAIN = 0`、`FINE_MIST_GAIN = 0`
  */
 @Composable
 fun AuroraBackground(modifier: Modifier = Modifier) {
@@ -42,69 +53,63 @@ fun AuroraBackground(modifier: Modifier = Modifier) {
 /** 一团雾：尺寸按 dp 给，圆心按画布归一化。 */
 private data class Mist(val sizeDp: Float, val color: Color, val at: Offset)
 
+/** 亮心位置（归一化）。略高于正中：列表上半部最需要「干净的白」。 */
+private const val CENTER_X = 0.5f
+private const val CENTER_Y = 0.36f
+
 /**
- * 底色：**护眼米黄 → 白**（W26）。
+ * 底色：**豆腐白偏中性**（W28）。
  *
- * 选色的两条硬约束（看盘场景，不是随便挑个浅色）：
- * 1. **不能偏绿**：本 App 绿 = 跌，任何绿底都会让「跌」的语义失真，所以排掉
- *    最常见的护眼豆沙绿；
- * 2. **明度要够高、饱和度要够低**：红/绿报价（`#C62828` / `#0A7341`）必须跳出来，
- *    底色一旦偏饱和，数字就得靠加粗去抢注意力。
- *
- * 取的是「护眼米黄」区间：`#F6EFD6`（顶）→ `#FAF4E2` → `#FCF7E9` → `#FEFAF0`（底）。
- * 比上一版 `#F8E2B4` 明显降饱和（那是暖黄，长时间盯着偏刺），但仍比纯白暖一档，
- * 灰底在屏幕上不刺眼。
- *
- * W26g：**底部不再收到纯白**。上一版末段是 `#FFFFFF`，真机上滑到列表底部（那里
- * 卡片最稀）会被读成「一块冷白」—— 整页的暖调在最需要留白的位置断掉了。
- * 现在四段全部落在米黄系里（最亮的底色 `#FEFAF0` 仍带 6 级暖），底部与顶部是
- * 同一个色温家族，只是明度不同。
+ * 选色的硬约束（看盘场景）：
+ * 1. **不偏绿**：本 App 绿 = 跌，任何绿底都会让「跌」失真；
+ * 2. **不偏黄**：W26 的米黄在真机上整页发黄，`#F5F2EA` 的黄只有 3 级，肉眼读成中性；
+ * 3. **明度压低一档**：纯白 `#FFFFFF` 在 OLED 上刺眼，`#F5F2EA` 亮度约 95%，
+ *    红 `#C62828` / 绿 `#0A7341` 的对比度仍在 4.5:1 以上（`ContrastTest` 实测）。
  */
 private val BaseStops = arrayOf(
-    0.00f to Color(0xFFF6EFD6),
-    0.32f to Color(0xFFFAF4E2),
-    0.66f to Color(0xFFFCF7E9),
-    1.00f to Color(0xFFFEFAF0),
+    0.00f to Color(0xFFF6F3EB),
+    0.55f to Color(0xFFF5F2EA),
+    0.88f to Color(0xFFF0ECE0),
+    1.00f to Color(0xFFEEEAE0),
 )
 
 /**
- * 大雾（4 团）：只在上半部，负责「纸不是印刷品」的那点不匀。
+ * 大雾（4 团）：中性暖灰，不引入新色相，只做明度微差。
  *
- * 全部是同一色族的暖色（琥珀 / 奶油 / 蜜桃），不引入色相，只做明度与饱和度的微差。
+ * 位置刻意避开正中心，免得把「中心稍亮」糊掉。
  */
 private val Mists = listOf(
-    Mist(920f, Color(0x1EF3D9A6), Offset(0.18f, 0.06f)),
-    Mist(780f, Color(0x1AF7E3BE), Offset(0.78f, 0.14f)),
-    Mist(700f, Color(0x16EFD2AC), Offset(0.44f, 0.34f)),
-    Mist(640f, Color(0x12F9EAD2), Offset(0.90f, 0.46f)),
+    Mist(920f, Color(0x14E7E1D2), Offset(0.16f, 0.10f)),
+    Mist(780f, Color(0x10EDE8DB), Offset(0.84f, 0.18f)),
+    Mist(700f, Color(0x12E3DCCA), Offset(0.40f, 0.46f)),
+    Mist(640f, Color(0x0EE9E3D4), Offset(0.92f, 0.62f)),
 )
 
 /** 高斯衰减：七点 alpha 曲线 + 对应 stops（沿用 Flutter `_kFalloff`）。 */
 private val Falloff = floatArrayOf(1f, 0.86f, 0.68f, 0.48f, 0.27f, 0.10f, 0f)
 private val FalloffStops = floatArrayOf(0f, 0.18f, 0.36f, 0.54f, 0.72f, 0.88f, 1f)
 
-private const val MIST_GAIN = 1f
+private const val MIST_GAIN = 0.8f
 
 /**
- * 细节层（W25 引入，W26 换成暖色）：给折射提供「几十像素尺度」的起伏。
+ * 细节层：给折射提供「几十像素尺度」的起伏。
  *
- * 半径 110~240dp，alpha 只给 0x0C~0x14（5%~8%）：肉眼读成「光的颗粒」，
- * 但 34dp 折射带里有真实的内容差，边缘才会出现被压缩的色带。
+ * alpha 3%~5%，肉眼读成「纸面不匀」，但在 34dp 折射带里有真实的内容差。
  * 整层不想要就把 [FINE_MIST_GAIN] 设 0；嫌折射太碎就往下调到 0.5。
  */
-private const val FINE_MIST_GAIN = 1f
+private const val FINE_MIST_GAIN = 0.7f
 
 private val FineMists = listOf(
-    Mist(230f, Color(0x14F6E0BC), Offset(0.12f, 0.12f)),
-    Mist(180f, Color(0x10FCEFD8), Offset(0.40f, 0.09f)),
-    Mist(240f, Color(0x12F2D8AE), Offset(0.80f, 0.20f)),
-    Mist(160f, Color(0x0EFAE6C6), Offset(0.28f, 0.30f)),
-    Mist(210f, Color(0x12F5DFC0), Offset(0.64f, 0.38f)),
-    Mist(190f, Color(0x10FAEBD4), Offset(0.88f, 0.50f)),
-    Mist(230f, Color(0x0EF6E2C4), Offset(0.20f, 0.60f)),
-    Mist(170f, Color(0x0CFDF2E0), Offset(0.50f, 0.68f)),
-    Mist(200f, Color(0x0EF7E6CC), Offset(0.76f, 0.78f)),
-    Mist(240f, Color(0x0CFBF0DC), Offset(0.34f, 0.90f)),
+    Mist(230f, Color(0x0EE9E4D6), Offset(0.12f, 0.12f)),
+    Mist(180f, Color(0x0CEFEBDF), Offset(0.40f, 0.09f)),
+    Mist(240f, Color(0x0CE5DFCF), Offset(0.80f, 0.22f)),
+    Mist(180f, Color(0x0AEDE8DA), Offset(0.28f, 0.32f)),
+    Mist(210f, Color(0x0CE8E2D3), Offset(0.64f, 0.40f)),
+    Mist(190f, Color(0x0AEFEADE), Offset(0.88f, 0.52f)),
+    Mist(230f, Color(0x0CE7E1D1), Offset(0.20f, 0.62f)),
+    Mist(190f, Color(0x0AF2EEE3), Offset(0.50f, 0.70f)),
+    Mist(200f, Color(0x0AE9E3D4), Offset(0.76f, 0.80f)),
+    Mist(240f, Color(0x08EEE9DC), Offset(0.34f, 0.92f)),
 )
 
 /**
@@ -114,11 +119,13 @@ private val FineMists = listOf(
  * 背景」也能复用同一份配方（玻璃的透明感必须与背后严格同源）。
  */
 fun DrawScope.drawAurora(size: Size) {
+    // 半径取对角线的一半多一点：四角刚好落在最后一档，中心到边缘是连续过渡。
+    val radius = hypot(size.width.toDouble(), size.height.toDouble()).toFloat() * 0.56f
     drawRect(
-        brush = Brush.verticalGradient(
+        brush = Brush.radialGradient(
             colorStops = BaseStops,
-            startY = 0f,
-            endY = size.height,
+            center = Offset(size.width * CENTER_X, size.height * CENTER_Y),
+            radius = radius,
         ),
         size = size,
     )
@@ -129,19 +136,12 @@ fun DrawScope.drawAurora(size: Size) {
 }
 
 /**
- * 纸纹（W26）：**折射真正的燃料**。
+ * 纸纹：**已按用户口径关闭**（W28「哑光无纹理」）。
  *
- * 为什么光有渐变和雾还不够：折射是把背景按采样坐标压缩/位移，位移量再大，
- * 一条平滑的竖向渐变被位移 64dp 也只是同一条渐变上的另一个位置 —— 色差只有几个色阶，
- * 肉眼读成「没有折射」。玻璃要「弯」，背后必须有**高频内容**（文字、图片、细纹）。
- *
- * 我们没有图片，所以给一层 1px 的横向细纹（间隔 7dp、alpha 3%）。平地上看不见
- * （对比度低于 3%），但边缘折射带把它压缩之后，纹路密度会明显变高 ——
- * 那道「被挤细的纹」就是液态玻璃的标志。
- *
- * 调法：[GrainAlpha] 设 0 即关；嫌边缘太花降到 0.012。
+ * 留着一行开关：非 0 时画 1px 横向细纹（间隔 7dp），平地上看不见，但边缘折射带
+ * 把它压缩后会显出「被挤细的纹」—— 那是液态玻璃的标志。代价是整页不再是纯哑光。
  */
-private const val GrainAlpha = 0.03f
+private const val GrainAlpha = 0f
 private const val GrainStepDp = 7f
 
 private fun DrawScope.drawGrain(size: Size) {

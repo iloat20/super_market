@@ -58,23 +58,24 @@ object GlassFills {
      * 再厚重就回到「白卡」，再薄字就压不住背景。
      */
     fun card(thin: Boolean = false): Brush = if (thin) {
-        // W26f：对齐参考实现（milan-music 的整片玻璃）—— 膜是**暖白**，不是中性白。
-        // 中性白压在米黄底上会发灰，读成「塑料片」；FFFBF2 是把底色的暖调带上来的白。
+        // W28：底从护眼米黄换成中性豆腐白 `#F5F2EA`，膜跟着去掉黄调 ——
+        // 原 #FFFBF2 压在 #F5F2EA 上会把卡片拉成淡奶油色，整页又黄回去。
+        // 现在用 #FFFDF8（只带 2 级暖），卡比底亮一档但不染色。
         // 厚度 0.30/0.22/0.15：比 W26c 再厚一档，但仍然只有参考面板的一半，
         // 因为参考面板是整屏大面，我们是一张 110dp 的小卡，膜太厚会糊掉折射。
         Brush.verticalGradient(
             colorStops = arrayOf(
-                0.00f to Color(0xFFFFFBF2).copy(alpha = 0.300f),
-                0.45f to Color(0xFFFFFBF2).copy(alpha = 0.220f),
-                1.00f to Color(0xFFFFFBF2).copy(alpha = 0.150f),
+                0.00f to Color(0xFFFFFDF8).copy(alpha = 0.300f),
+                0.45f to Color(0xFFFFFDF8).copy(alpha = 0.220f),
+                1.00f to Color(0xFFFFFDF8).copy(alpha = 0.150f),
             ),
         )
     } else {
         Brush.verticalGradient(
             colorStops = arrayOf(
-                0.00f to Color(0xFFFFFBF2).copy(alpha = 0.340f),
-                0.45f to Color(0xFFFFFBF2).copy(alpha = 0.260f),
-                1.00f to Color(0xFFFFFBF2).copy(alpha = 0.190f),
+                0.00f to Color(0xFFFFFDF8).copy(alpha = 0.340f),
+                0.45f to Color(0xFFFFFDF8).copy(alpha = 0.260f),
+                1.00f to Color(0xFFFFFDF8).copy(alpha = 0.190f),
             ),
         )
     }
@@ -90,15 +91,15 @@ object GlassFills {
     fun sheet(haze: Boolean = false): Brush = if (haze) {
         Brush.verticalGradient(
             colorStops = arrayOf(
-                0.00f to Color(0xFFFFFBF2).copy(alpha = 0.560f),
-                0.50f to Color(0xFFFFFBF2).copy(alpha = 0.480f),
-                1.00f to Color(0xFFFFFBF2).copy(alpha = 0.420f),
+                0.00f to Color(0xFFFFFDF8).copy(alpha = 0.560f),
+                0.50f to Color(0xFFFFFDF8).copy(alpha = 0.480f),
+                1.00f to Color(0xFFFFFDF8).copy(alpha = 0.420f),
             ),
         )
     } else {
         Brush.verticalGradient(
             colorStops = arrayOf(
-                0.00f to Color(0xFFFDFCF8).copy(alpha = GlassMembrane.SHEET),
+                0.00f to Color(0xFFFEFCF7).copy(alpha = GlassMembrane.SHEET),
                 1.00f to GlassPalette.background.copy(alpha = GlassMembrane.SHEET),
             ),
         )
