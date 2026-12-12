@@ -89,10 +89,10 @@ internal const val GlassChromaticAberration = 0.18f
 /**
  * 卡面完全透明时补的那圈边光（W29）。
  *
- * 0.45 是降级路径「有 backdrop」时的同档强度：再高一档就是 W19 被否的白光，
- * 再低则哑光底上折射读不出来，卡片会「飘」成几行字。
+ * 0.45 是降级路径「有 backdrop」时的同档强度，但真机上偏亮（用户 W29b：「边光低一点」），
+ * 降到 0.30：只留左上一点受光和一圈能读出轮廓的极淡斜面，折射仍是主角。
  */
-internal const val GlassRimOnClearCard = 0.45f
+internal const val GlassRimOnClearCard = 0.30f
 
 private const val FastMs = 140
 private const val MediumMs = 240
