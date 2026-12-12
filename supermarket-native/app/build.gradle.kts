@@ -26,11 +26,12 @@ android {
     compileSdkMinor = 2
 
     defaultConfig {
-        // 旁路通道：`-PdevChannel=true` 时换个包名，用来绕开
-        // 「同包名 + 不同签名」的覆盖安装冲突（设备上残留旧签名包时）。
-        // 正式包不受影响：不带这个属性时仍然是 app.supermarket。
+        // ⚠️ applicationId 从 `app.supermarket` 改成 `app.supermarket.compose`（2026-12-12）。
+        // 旧 Flutter 包用 `app.supermarket` 装过，那把签名私钥随 Flutter 工程一起没了：
+        // release keystore 与 debug keystore 都试过，安装器一律报「签名冲突」。
+        // 同包名 + 不同证书 = 永远装不上（除非用户手动卸载），换 appId 是唯一没有副作用的解法。
         val devChannel = (project.findProperty("devChannel") as String?)?.toBoolean() == true
-        applicationId = if (devChannel) "app.supermarket.dev" else "app.supermarket"
+        applicationId = if (devChannel) "app.supermarket.compose.dev" else "app.supermarket.compose"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         // 与 Flutter 线保持单调：1.0.8 是 36，本版从 37 起

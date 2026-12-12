@@ -34,8 +34,8 @@ server/supermarket-gateway/  Rust 行情网关（axum）
 ```powershell
 cd supermarket-native
 $env:JAVA_HOME='C:\path\to\jdk-21'
-.\gradlew.bat :app:assembleRelease            # app.supermarket / 2.0.0
-.\gradlew.bat :app:assembleRelease -PdevChannel=true   # app.supermarket.dev，用于绕开签名冲突
+.\gradlew.bat :app:assembleRelease            # app.supermarket.compose / 2.0.0
+.\gradlew.bat :app:assembleRelease -PdevChannel=true   # app.supermarket.compose.dev（与正式包共存）
 ```
 
 签名读 `supermarket-native/keystore.properties`（不入库，见 `.gitignore`）；没有该文件时
