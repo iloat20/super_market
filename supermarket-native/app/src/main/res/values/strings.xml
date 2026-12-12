@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">超级市场</string>
+    <string name="probe_title">玻璃边缘光学探针</string>
+    <string name="probe_subtitle">W0 · 与 Flutter GlassRim 并排比对</string>
+</resources>

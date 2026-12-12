@@ -1,0 +1,9 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition = "2021"
+description = "supermarket 的构建校验工具（verify_apk.py 的 Rust 移植）"
+
+[dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
+regex = "1"
