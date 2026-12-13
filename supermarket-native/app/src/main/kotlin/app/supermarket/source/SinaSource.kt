@@ -1,5 +1,6 @@
 package app.supermarket.source
 
+import app.supermarket.core.SinaNative
 import app.supermarket.model.Quote
 import app.supermarket.model.StockConfig
 import app.supermarket.model.TradingStatus
@@ -63,6 +64,9 @@ class SinaSource : PollingSource {
      * 解析不出返回空列表，**不抛**；单行脏数据跳过，不炸整批。
      */
     override fun parseBatchQuotes(bytes: ByteArray, stocks: List<StockConfig>): List<Quote> {
+        // 原生快路径：一条响应一次 JNI、一次写入定长记录。不可用/失败则往下走 Kotlin 实现。
+        parseNative(bytes, stocks)?.let { return it }
+
         // GBK 里含 0x7F 以上字节，UTF-8 解会替换/丢字；ISO-8859-1 一字节一字符，
         // 与 Dart latin1 逐字节一致，数值字段原样保留。
         val text = bytes.toString(Charsets.ISO_8859_1)
@@ -100,6 +104,26 @@ class SinaSource : PollingSource {
             if (quote != null && quote.hasFiniteNumbers) out += quote
         }
         return out
+    }
+
+    /**
+     * 原生解析（`supermarket_core` .so）。
+     *
+     * 与下面 Kotlin 实现的**语义必须逐条对齐**——字段下标、丢弃规则、状态映射三份事实
+     * 都写在 Rust `src/sina.rs`，单测在 `tests/sina_parity.rs`（同一组报文样本）。
+     * 返回 `null` = 原生不可用或返回 0 条，调用方退回 Kotlin 路径，功能不受影响。
+     *
+     * 为什么 0 条也算「退回」：Rust 侧用 0 同时表示「缓冲区不够、一条都没写」，
+     * 与「这批发报全被丢弃」无法区分；两种情况退回 Kotlin 都是正确的，代价只是一次
+     * 已经发生的解析，不会错误地少给一行行情。
+     */
+    private fun parseNative(bytes: ByteArray, stocks: List<StockConfig>): List<Quote>? {
+        if (!SinaNative.available || stocks.isEmpty()) return null
+        val symbols = Array(stocks.size) { wireSymbol(stocks[it]) }
+        val out = SinaNative.buffer(stocks.size)
+        val count = SinaNative.parse(bytes, symbols, out)
+        if (count <= 0) return null
+        return decodeRecords(out, count, stocks)
     }
 
     /**
@@ -342,6 +366,73 @@ private fun checkedMillis(y: Int, mo: Int, d: Int, h: Int, mi: Int, s: Int): Lon
     return GregorianCalendar(y, mo - 1, d, h, mi, s)
         .apply { set(GregorianCalendar.MILLISECOND, 0) }
         .timeInMillis
+}
+
+/**
+ * 把原生层写进缓冲的定长记录解成 [Quote]。
+ *
+ * `internal` 且不依赖 JNI：JVM 单测可以往 [out] 里写一条合成记录，直接验证
+ * **偏移量契约**（Rust `QuoteRec::write_to` 的另一半）。ABI 错位在这里炸，
+ * 比在真机上「价格显示 0」好查得多。
+ */
+internal fun decodeRecords(
+    out: java.nio.ByteBuffer,
+    count: Int,
+    stocks: List<StockConfig>,
+): List<Quote> {
+    val result = ArrayList<Quote>(count)
+    for (i in 0 until count) {
+        val at = i * SinaNative.RECORD_BYTES
+        // codeIdx 是「本次请求的 wire symbol 下标」，越界只可能是 ABI 错位 —— 丢这条
+        val stock = stocks.getOrNull(out.getInt(at)) ?: continue
+        val ts = out.getLong(at + 80)
+        if (ts == 0L) continue // 时间不可信：Rust 已判死，这里再守一道
+        val quote = Quote(
+            code = stock.code,
+            region = stock.region,
+            price = out.getDouble(at + 8),
+            change = out.getDouble(at + 16),
+            changePercent = out.getDouble(at + 24),
+            previousClose = out.getDouble(at + 32),
+            open = out.getDouble(at + 40),
+            high = out.getDouble(at + 48),
+            low = out.getDouble(at + 56),
+            volume = out.getDouble(at + 64),
+            turnover = out.getDouble(at + 72),
+            tradingStatus = nativeStatus(out.getInt(at + 4)),
+            timestampMillis = compactMillis(ts),
+        )
+        if (quote.hasFiniteNumbers) result += quote
+    }
+    return result
+}
+
+/**
+ * 原生层的 wire 状态码 → 业务枚举。**不要**用 `TradingStatus.ordinal` 直接对照：
+ * 原生枚举是「报文里出现过什么」（00/01/02/其它），业务枚举是 UI 语义（含熔断）。
+ */
+private fun nativeStatus(code: Int): TradingStatus = when (code) {
+    SinaNative.STATUS_NORMAL -> TradingStatus.NORMAL
+    SinaNative.STATUS_SUSPENDED -> TradingStatus.SUSPENDED
+    SinaNative.STATUS_DELISTED -> TradingStatus.DELISTED
+    else -> TradingStatus.UNKNOWN
+}
+
+/**
+ * `yyyyMMddHHmmss` 压缩整数 → epoch 毫秒。
+ *
+ * 原生层只做「严格范围 + 分解」，时区折算仍走 [checkedMillis] 的
+ * `GregorianCalendar`（设备默认时区 = 沪深/港股/美股的报文时区口径），
+ * 保证两条路径对同一报文得到**同一个毫秒值**。
+ */
+private fun compactMillis(ts: Long): Long? {
+    val s = (ts % 100).toInt()
+    val mi = (ts / 100 % 100).toInt()
+    val h = (ts / 10_000 % 100).toInt()
+    val d = (ts / 1_000_000 % 100).toInt()
+    val mo = (ts / 100_000_000 % 100).toInt()
+    val y = (ts / 10_000_000_000L).toInt()
+    return checkedMillis(y, mo, d, h, mi, s)
 }
 
 private val STD_DATE_RE = Regex("""^(\d{4})-(\d{2})-(\d{2})$""")

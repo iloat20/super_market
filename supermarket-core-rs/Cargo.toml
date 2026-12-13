@@ -1,0 +1,25 @@
+[package]
+name = "supermarket-core"
+version = "0.2.0"
+edition = "2021"
+description = "supermarket-native 的原生核心：行情批量解析（JNI）+ 格式化/市场时段纯逻辑"
+license = "MIT"
+
+[lib]
+name = "supermarket_core"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+# 只有打 Android .so 时才开：JNI 桥依赖 jni crate，纯逻辑单测不需要它。
+android-jni = ["dep:jni"]
+
+[dependencies]
+jni = { version = "0.21", optional = true }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+opt-level = 3
+strip = "symbols"

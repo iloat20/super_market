@@ -14,3 +14,10 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# JNI 边界：native 方法的**名字与所属类名**必须原样保留，
+# 否则 R8 改名后 `Java_app_supermarket_core_SinaNative_parseSina` 找不到符号，
+# 表现是「静默退回 Kotlin 实现」——功能正常但原生层白装，最难查的一类问题。
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}

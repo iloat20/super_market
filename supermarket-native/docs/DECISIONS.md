@@ -916,3 +916,69 @@ W31 把 10dp 斜面整层删掉，只留库内 `rimHighlight(0.5f, 0.9.dp)` 一�
 
 验证：303 单测 0 失败；dev 包 1,671,863 B，SHA-256
 `D58875B1E85B89AC9FC492C026A0A1BC9601AE03665B38D49D65378083BB9F63`。
+
+## §35 W32 — 原生核心真正接进 App：一条响应一次 JNI
+
+用户口径：「UI 不需要（下沉），其他需要」。据此把**非 UI 的数据层**里最热的那个函数
+搬到 Rust，并给出可验证的边界契约。
+
+### 为什么挑新浪批量解析
+
+`SinaSource.parseBatchQuotes` 是整条链路里唯一「每 500ms × 几十只 × 33~34 字段」的
+纯文本拆解。Kotlin 原实现每题一行都要产生 `String`（`split('\n')`、`split(',')`）
+和每个字段的临时串；一次响应数百个短命对象，全部落在 ART 的分配路径上。
+它同时满足下沉的全部条件：**纯函数、无状态、输入输出都是字节、错一分就是错一个价**。
+（格式化、Diff、指标计算同理可选，但一次只动一个，先把边界跑通。）
+
+### 边界契约（`src/jni_bridge.rs` ↔ `core/SinaNative.kt`）
+
+```text
+int parseSina(byte[] response, String[] wireSymbols, ByteBuffer out)
+  >= 0 : 写入 out 的记录条数，每条 88 字节
+  <  0 : 不可用/参数非法，调用方退回 Kotlin 实现
+```
+
+记录布局（小端，`QuoteRec::write_to` 逐字节）：
+`0` idx:Int · `4` status:Int（**wire 枚举**，非 `TradingStatus.ordinal`）·
+`8` price · `16` change · `24` changePct · `32` prevClose · `40` open ·
+`48` high · `56` low · `64` volume · `72` turnover · `80` ts:Long（`yyyyMMddHHmmss`）。
+
+三条刻意的选择：
+
+1. **direct ByteBuffer + 绝对下标读**：零拷贝、无 `byte[]` 中介、无每条记录的 Java 对象；
+   缓冲按线程 `ThreadLocal` 独占（Rust 直接写它的本地地址，共享就是数据竞争）。
+2. **时区折算留在 Kotlin**：Rust 只做「严格范围校验 + 分解」，`yyyyMMddHHmmss` 交给
+   `checkedMillis` 的 `GregorianCalendar` —— 两条路径对同一报文必须得到同一个毫秒值，
+   而不是各算一套时区。
+3. **失败静默降级**：`System.loadLibrary` 失败 → `available=false` → 整条链路走 Kotlin 原实现。
+   原生库不该成为可用性的单点；代价只是慢一点。
+
+### 顺手补上的两个坑
+
+- **R8 会把 native 方法改名**：`proguard-rules.pro` 加
+  `-keepclasseswithmembernames,includedescriptorclasses class * { native <methods>; }`。
+  少了这条，`Java_app_supermarket_core_SinaNative_parseSina` 找不到符号，表现是
+  「功能正常但原生层白装」——最难查的一类问题。
+- **`.so` 必须按 ABI 放进 `jniLibs`**：`abiFilters` 只留 `arm64-v8a`，包里就只带一份。
+
+### 验证（硬证据）
+
+- Rust：`cargo test` **11 条 0 失败**（A/HK/US 三套字段表、0 价丢弃、13 月/25 点判死、
+  空串、字段不足、未订阅代码、记录布局往返）。
+- Kotlin：`:app:testDebugUnitTest` **311 条 0 失败**（原 303 + 新增 8 条 ABI 契约测试：
+  按偏移量解完整行情、压缩时间戳回到同一毫秒、ts=0 丢弃、下标越界丢弃、wire 状态映射、
+  缓冲复用、JVM 无 `.so` 时静默降级）。
+- 打包：`aapt2 dump badging` → `native-code: 'arm64-v8a'`；
+  APK 内 `lib/arm64-v8a/libsupermarket_core.so` 360,304 B，SHA-256
+  `4F8BA1193D2EA3FD138839045EADA69143F3F7860A4803C625F27BD96EA7066E`（与构建产物逐字节一致）。
+- 符号：`llvm-nm -D` 导出 `Java_app_supermarket_core_SinaNative_parseSina`；
+  解包 dex 后仍含 `app/supermarket/core/SinaNative` 与 `parseSina`（证明 keep 规则生效）。
+- 依赖面：`readelf -d` 只 `NEEDED` `libc.so` / `libdl.so`，没有意外拖进 libstdc++。
+- dev 包：2,038,681 B（+366,818 B 即 .so 大小），SHA-256
+  `875BEA6C9D081240B2B1A31BAC120CA302DF1D8745A8591E7ECB8949F6655163`，签名仍 `CN=iloat20`。
+
+### 没做的事（明确边界）
+
+- 只下沉**新浪批量解析**一条路径；腾讯/Eastmoney/东财 K 线的解析仍是 Kotlin。
+- 没有下沉任何 UI 相关计算（格式化文本、Diff、布局）：那里跨边界只会更难调试。
+- `format` / `session` 两个纯逻辑模块保持「已实现、未接入」的试验状态。
