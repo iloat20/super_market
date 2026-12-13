@@ -1,5 +1,6 @@
 package app.supermarket.store
 
+import app.supermarket.core.StoreNative
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -161,6 +162,17 @@ class JsonFileStore(
 
     private fun writeAllLocked(data: Map<String, String>) {
         if (!directory.exists()) directory.mkdirs()
+        // 原生快路径：编码 + fsync + rename 一次做完，Java 侧不再为每个值建 String。
+        // 返回 false（库不可用/写失败）就往下走原来的 Kotlin 实现，语义完全一致。
+        if (StoreNative.writeJsonMap(
+                finalPath = file.absolutePath,
+                tmpPath = tmpFile.absolutePath,
+                keys = data.keys.toTypedArray(),
+                values = data.values.toTypedArray(),
+            )
+        ) {
+            return
+        }
         val json = encodeMap(data)
         tmpFile.outputStream().use { out ->
             out.write(json.toByteArray(Charsets.UTF_8))

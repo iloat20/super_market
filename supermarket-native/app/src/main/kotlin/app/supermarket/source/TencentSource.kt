@@ -1,5 +1,7 @@
 package app.supermarket.source
 
+import app.supermarket.core.SinaNative
+import app.supermarket.core.TencentNative
 import app.supermarket.model.Quote
 import app.supermarket.model.StockConfig
 import app.supermarket.model.TradingStatus
@@ -61,6 +63,10 @@ class TencentSource : PollingSource {
      * 解析不出返回空列表，**不抛**；单行脏数据跳过，不炸整批。
      */
     override fun parseBatchQuotes(bytes: ByteArray, stocks: List<StockConfig>): List<Quote> {
+        // 原生快路径：与新浪同一个 .so、同一块 88 字节记录、同一个解码器。
+        // 协议差异（`~` 分隔、手/万元、港股例外）全部在 Rust `src/tencent.rs` 里收口。
+        parseNative(bytes, stocks)?.let { return it }
+
         // GBK 用 ISO-8859-1 逐字节保留（数值字段全是 ASCII）。
         // 名称会变乱码——本类不使用名称，StockConfig.name 来自 UTF-8 的目录/搜索接口。
         val text = bytes.toString(Charsets.ISO_8859_1)
@@ -86,6 +92,19 @@ class TencentSource : PollingSource {
             if (quote != null && quote.hasFiniteNumbers) out += quote
         }
         return out
+    }
+
+    /**
+     * 原生解析。语义与下面的 Kotlin 实现逐条对齐（字段下标、单位换算、时间格式），
+     * 单测在 Rust `tests/tencent_parity.rs`。返回 `null` 表示退回 Kotlin 路径。
+     */
+    private fun parseNative(bytes: ByteArray, stocks: List<StockConfig>): List<Quote>? {
+        if (!TencentNative.available || stocks.isEmpty()) return null
+        val symbols = Array(stocks.size) { wireSymbol(stocks[it]) }
+        val out = SinaNative.buffer(stocks.size)
+        val count = TencentNative.parse(bytes, symbols, out)
+        if (count <= 0) return null
+        return decodeRecords(out, count, stocks)
     }
 
     /**

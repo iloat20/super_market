@@ -982,3 +982,52 @@ int parseSina(byte[] response, String[] wireSymbols, ByteBuffer out)
 - 只下沉**新浪批量解析**一条路径；腾讯/Eastmoney/东财 K 线的解析仍是 Kotlin。
 - 没有下沉任何 UI 相关计算（格式化文本、Diff、布局）：那里跨边界只会更难调试。
 - `format` / `session` 两个纯逻辑模块保持「已实现、未接入」的试验状态。
+
+---
+
+## 36. 腾讯解析 + 存档写入下沉到 Rust（W33）
+
+### 为什么这三件事、为什么不是 UI
+
+用户口径：「UI 不需要，其他需要」→「可以都做」。按「跨边界成本 vs 省下的工作量」逐条称重：
+
+1. **腾讯批量报价解析**：与新浪同构（一次响应几十只股票、`~` 分隔 38 字段、每只十几个
+   `substring` + `toDouble`）。JNI 一次进出摊到几十只票上，边界成本可忽略。
+2. **存档写入**：热路径。每次自选股改动都要把整张表（含 K 线缓存）重新编码成 JSON 再整文件
+   重写。Kotlin 侧要为每个值建 `String`、每个键做转义扫描；搬到 Rust 后 Java 只传两个路径
+   和两个数组，`encode + fsync + rename` 一气做完。
+3. **指标计算**：`sma/ema/macd` 已实现并测通，但**故意不接 JNI**——`KlineChart.drawMa`
+   只算 120 根日线的 MA5/MA10（约 1200 次加法，且在 draw 内），per-frame 跨 JNI 只会更慢；
+   App 也没有 MACD 面板。口径先钉死在 Rust 单测里，等真有面板再挂。
+
+### 协议细节（腾讯，务必别「顺手优化」）
+
+- `~` 分隔；`[29]` 是**天然空位**，不能跳过空字段——跳过会让后面整体错位一位。
+- A 股 `[6]` 成交量单位是**手**（×100），`[37]` 成交额是**万元**（×1e4）；港股两者都不换算。
+- A 股时间定宽 14 位 `20261103100451`；港股是 `2026/11/03 13:43:12` 斜杠格式。
+- 状态恒 `UNKNOWN(3)`：腾讯不区分停牌/退市，别硬编。
+- 派生涨跌若溢出成 `Inf`，归零兜底，不把 `Infinity` 送进 UI。
+
+### 存档编码一致性
+
+`json_map::encode_map` 必须与 `JsonFileStore.encodeMap` **逐字节一致**：只转义
+`"` `\` `\b` `\f` `\n` `\r` `\t` 和 `<0x20` 的 `\u00XX`，非 ASCII 原样输出，顺序按入参。
+文件格式是用户数据的兼容契约，差一个转义旧版本就读不回来。Rust `tests/json_map.rs`
+与 Kotlin `JsonFileStoreTest` 双向夹住。
+
+写入用「临时文件 → fsync → rename」；失败**不退化**成「先删再拷」，否则一次写失败就删了用户存档。
+
+### 验证
+
+- Rust：`cargo test` 28 条 0 失败（sina_parity 11 / tencent_parity 7 / json_map 5 / indicators 5）。
+- Kotlin：313 条 0 失败（新增 `TencentNativeAbiTest` 2 条：状态恒 UNKNOWN、无 so 时静默降级）。
+- `.so`（arm64）：377,064 B，SHA-256 `B64A55630D7C3C62C9B9CC2B07AFAF0A6BF3158B09354FA655C900C9692F5836`，
+  导出 `SinaNative_parseSina` / `TencentNative_parseTencent` / `StoreNative_writeJsonMap` 三条符号。
+- APK：2,055,441 B，SHA-256 `CA10C07B88B20116F694C84AC9148907AD9E871C6A33A2FD046507F0D51A500E`，
+  dex 内 `TencentNative` / `StoreNative` / `writeJsonMap` / `parseTencent` 均在（R8 keep 生效），
+  包内 `.so` 哈希与仓库一致。
+
+### 没做的事（明确边界）
+
+- `indicators` 未接 JNI、未接 App（理由见上），只在 Rust 单测里钉口径。
+- 仍无真机运行验证（本机 `adb devices` 为空）；失败时三条路径都静默退回 Kotlin，不会崩。
