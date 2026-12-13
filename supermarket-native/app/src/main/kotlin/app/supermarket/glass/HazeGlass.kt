@@ -224,6 +224,11 @@ internal fun HazeGlassPanel(
                         intensity = 0.85f,
                         bevel = 1.4.dp,
                         feather = 2.6.dp,
+                        // W34：`clip` 与 `hazeGlass` 都是正圆角（库只吃 RoundedCornerShape），
+                        // 边缘光学必须画同一条曲线。之前这里画超椭圆，45° 处比圆角多出
+                        // 0.13·r（28dp ≈ 3.7dp），亮带在角上被裁掉半截 —— 真机上就是
+                        // 「卡片的椭圆明显不圆」。
+                        circular = true,
                     ),
             )
             content()

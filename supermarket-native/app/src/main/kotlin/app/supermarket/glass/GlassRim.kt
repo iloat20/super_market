@@ -9,6 +9,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -79,12 +82,19 @@ private const val FEATHER_STEPS = 3
  *
  * [bevel]/[feather] 是**带宽**，默认沿用降级路径的 10dp + 16dp 斜面（撑轮廓）。
  * haze 路径必须收窄到 1~2dp：真机上背后有折射，宽斜面会变成「白面」而不是「边」（W31）。
+ *
+ * [circular]：**轮廓曲线必须与调用方的 `clip` 是同一条**（W34）。
+ * 降级路径的轮廓是超椭圆（`SquircleShape`），于是这里也画超椭圆；
+ * haze 路径的 `clip` 与 `hazeGlass` 的 shape 被库限死成 `RoundedCornerShape`（正圆角），
+ * 于是这里必须跟着画正圆角 —— 混着来会在 45° 处岔开 0.13·r（28dp 卡上约 3.7dp），
+ * 亮带在角上被圆角裁掉半截，眼睛读成「一个不圆的椭圆」。
  */
 fun Modifier.glassRim(
     radius: Dp,
     intensity: Float = 1f,
     bevel: Dp = BevelWidth,
     feather: Dp = BevelFeather,
+    circular: Boolean = false,
 ): Modifier = drawWithCache {
     val radiusPx = radius.toPx()
     val bevelPx = bevel.toPx()
@@ -96,31 +106,66 @@ fun Modifier.glassRim(
         for (i in 0 until BEVEL_STEPS) {
             val d0 = i * step
             val d1 = d0 + step + 0.4f // 0.4px 重叠，消掉抗锯齿缝
-            add(ringBetween(bounds, radiusPx, d0, d1) to (1f - 0.80f * (i + 0.5f) / BEVEL_STEPS))
+            add(
+                ringBetween(bounds, radiusPx, d0, d1, circular) to
+                    (1f - 0.80f * (i + 0.5f) / BEVEL_STEPS),
+            )
         }
         val fStep = (featherPx - bevelPx) / FEATHER_STEPS
         for (i in 0 until FEATHER_STEPS) {
             val d0 = bevelPx + i * fStep
             val d1 = d0 + fStep + 0.4f
-            add(ringBetween(bounds, radiusPx, d0, d1) to (0.24f * (1f - (i + 0.5f) / FEATHER_STEPS)))
+            add(
+                ringBetween(bounds, radiusPx, d0, d1, circular) to
+                    (0.24f * (1f - (i + 0.5f) / FEATHER_STEPS)),
+            )
         }
     }
 
     onDrawBehind {
-        drawGlassRim(size = size, radiusPx = radiusPx, intensity = intensity, bands = bands)
+        drawGlassRim(
+            size = size,
+            radiusPx = radiusPx,
+            intensity = intensity,
+            bands = bands,
+            circular = circular,
+        )
     }
 }
 
 /** 光源：左上（Flutter `kGlassLightFrom` / `kGlassLightAngle = 3π/4`）。 */
 const val K_GLASS_LIGHT_ANGLE: Double = 3.0 * PI / 4.0
 
+/** 内缩 [insetPx] 的轮廓：超椭圆或正圆角，取决于调用方 `clip` 用的是哪条。 */
+private fun rimPath(size: Size, radiusPx: Float, insetPx: Float, circular: Boolean): Path =
+    if (circular) roundRectInsetPath(size, radiusPx, insetPx) else GlassSquircle.insetPath(size, radiusPx, insetPx)
+
+/** 正圆角内缩轮廓：半径与内缩同减，四周带宽恒定。 */
+private fun roundRectInsetPath(size: Size, radiusPx: Float, insetPx: Float): Path {
+    val d = insetPx
+    val r = (radiusPx - d).coerceIn(0f, minOf(size.width, size.height) / 2f)
+    return Path().apply {
+        addRoundRect(
+            RoundRect(
+                rect = Rect(d, d, size.width - d, size.height - d),
+                cornerRadius = CornerRadius(r, r),
+            ),
+        )
+    }
+}
+
 /** 两条内缩轮廓之间的环带。 */
-private fun ringBetween(size: Size, radiusPx: Float, fromPx: Float, toPx: Float): Path =
-    Path.combine(
-        PathOperation.Difference,
-        GlassSquircle.insetPath(size, radiusPx, fromPx),
-        GlassSquircle.insetPath(size, radiusPx, toPx),
-    )
+private fun ringBetween(
+    size: Size,
+    radiusPx: Float,
+    fromPx: Float,
+    toPx: Float,
+    circular: Boolean,
+): Path = Path.combine(
+    PathOperation.Difference,
+    rimPath(size, radiusPx, fromPx, circular),
+    rimPath(size, radiusPx, toPx, circular),
+)
 
 /**
  * 斜面方向渐变：沿左上 → 右下铺开。
@@ -163,6 +208,7 @@ internal fun DrawScope.drawGlassRim(
     radiusPx: Float,
     intensity: Float,
     bands: List<Pair<Path, Float>>,
+    circular: Boolean = false,
 ) {
     // ① 斜面：从外沿往内一档比一档淡，方向渐变负责「左上受光、右下吃影」。
     for ((path, depthScale) in bands) {
@@ -171,21 +217,21 @@ internal fun DrawScope.drawGlassRim(
 
     // ② 受光角光泽：1.3dp，只压在左上 30% —— 给斜面一个「锐」的起点。
     drawPath(
-        path = GlassSquircle.insetPath(size, radiusPx, 0.9.dp.toPx()),
+        path = rimPath(size, radiusPx, 0.9.dp.toPx(), circular),
         brush = specularBrush(size, 0.16f * intensity),
         style = Stroke(width = 1.0.dp.toPx()),
     )
 
     // ③ 外沿发丝边：边界处光被吸收，整圈很淡的暗 —— 不能太深，否则又变回「一条灰边」。
     drawPath(
-        path = GlassSquircle.insetPath(size, radiusPx, 0.4.dp.toPx()),
+        path = rimPath(size, radiusPx, 0.4.dp.toPx(), circular),
         color = Color(0xFF0B1220).copy(alpha = 0.05f * intensity),
         style = Stroke(width = 1.0.dp.toPx()),
     )
 
     // ④ 底部环境反光：右下 1.2dp 的极淡白，让底边不是「一条灰线收尾」。
     drawPath(
-        path = GlassSquircle.insetPath(size, radiusPx, 0.9.dp.toPx()),
+        path = rimPath(size, radiusPx, 0.9.dp.toPx(), circular),
         brush = Brush.verticalGradient(
             colorStops = arrayOf(
                 0.00f to Color.Transparent,
