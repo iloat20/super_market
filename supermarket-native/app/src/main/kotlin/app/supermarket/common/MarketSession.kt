@@ -1,6 +1,12 @@
 package app.supermarket.common
 
 import kotlin.time.Instant
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalTime
+import kotlinx.datetime.atTime
+import kotlinx.datetime.plus
+import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 
 /**
@@ -127,10 +133,116 @@ sealed interface MarketSession {
         // 半日市收盘（12:00 起收市竞价，随机到 12:08–12:10，这里取上限）
         private const val HK_HALF_DAY_CLOSE = 12 * 60 + 10 // 12:10
 
-        // 美股（美东挂钟，无午休）
+        /** 港股开市前竞价从 09:00 开始（早于连续竞价的 09:30） */
+        private const val HK_AUCTION_START = 9 * 60
+
+        /** 美股（美东挂钟，无午休） */
         private const val US_OPEN = 9 * 60 + 30 // 09:30
         private const val US_CLOSE = 16 * 60 // 16:00
         private const val US_HALF_DAY_CLOSE = 13 * 60 // 13:00（感恩节次日 / 平安夜）
+
+        /**
+         * 向后找窗口的天数上限。最长闭市是春节（含前后周末约 10 天），
+         * 20 天留一倍余量；找不到说明日历表真的坏了，调用方走兜底。
+         */
+        private const val LOOKAHEAD_DAYS = 20
+
+        /**
+         * 某市场某本地日历日的**行情窗口**（本地时间，左闭右开）。休市日返回空。
+         *
+         * 与 [of] 的区别：这里给的是「价格可能变」的区间，**不区分状态名**。
+         * 轮询节律只需要这个；状态角标需要的是 [of]（它会区分「未开盘 / 集合竞价」）。
+         * 两者共用同一组钟点常量——各写一份就是下一个「各自正确、合起来错」。
+         *
+         * - 沪深：09:15–11:30、13:00–15:00（开盘集合竞价并入上午窗口）
+         * - 港股：09:00–12:00、13:00–16:10（开市前竞价并入上午；收市竞价并入下午）
+         * - 美股：09:30–16:00 ET（半日市 13:00）
+         */
+        fun tradingWindows(date: LocalDate, market: Market): List<Pair<LocalTime, LocalTime>> {
+            if (!TradingDay.isTradingDay(date, market)) return emptyList()
+            fun at(minutes: Int): LocalTime = LocalTime(minutes / 60, minutes % 60)
+            return when (market) {
+                Market.SH, Market.SZ -> listOf(
+                    at(A_CALL_AUCTION_START) to at(A_MORNING_END),
+                    at(A_AFTERNOON_START) to at(A_CLOSE),
+                )
+
+                Market.HK -> if (MarketHolidays.isHalfDayOn(date, Market.HK)) {
+                    listOf(at(HK_AUCTION_START) to at(HK_HALF_DAY_CLOSE))
+                } else {
+                    listOf(
+                        at(HK_AUCTION_START) to at(HK_LUNCH_START),
+                        at(HK_AFTERNOON_START) to at(HK_CLOSE),
+                    )
+                }
+
+                Market.US -> {
+                    val close = if (MarketHolidays.isHalfDayOn(date, Market.US)) {
+                        US_HALF_DAY_CLOSE
+                    } else {
+                        US_CLOSE
+                    }
+                    listOf(at(US_OPEN) to at(close))
+                }
+            }
+        }
+
+        /** 某个瞬间当天（市场本地日历）的窗口，折算成绝对时刻。 */
+        private fun windowsOn(instant: Instant, market: Market): List<Pair<Instant, Instant>> {
+            val date = instant.toLocalDateTime(market.timeZone).date
+            return tradingWindows(date, market).map { (start, end) ->
+                date.atTime(start.hour, start.minute).toInstant(market.timeZone) to
+                    date.atTime(end.hour, end.minute).toInstant(market.timeZone)
+            }
+        }
+
+        /** 此刻是否落在「价格会跳」的窗口里（集合竞价 / 连续竞价 / 收市竞价）。 */
+        fun isInTradingWindow(instant: Instant, market: Market): Boolean =
+            windowsOn(instant, market).any { (start, end) -> instant >= start && instant < end }
+
+        /**
+         * 今天（市场本地日历）**收盘**时刻，若已经收盘；否则 null。
+         *
+         * 只看当天**最后一个**窗口的结束：午休（11:30 / 12:00）也是「窗口结束」，
+         * 但它不是收盘——对午休做收盘宽限等于每天白抓一分钟。宽限只服务收盘价。
+         *
+         * 美股收盘后北京时间已是次日凌晨，但折算到美东仍是同一天，这里必须按
+         * 市场时区取日期，不能按北京日历。
+         */
+        fun lastCloseAtOrBefore(instant: Instant, markets: Iterable<Market>): Instant? {
+            var best: Instant? = null
+            for (market in markets.distinct()) {
+                val close = windowsOn(instant, market).maxOfOrNull { it.second } ?: continue
+                if (close <= instant && (best == null || close > best)) best = close
+            }
+            return best
+        }
+
+        /**
+         * 下一个窗口开始的绝对时刻（向后最多查 [LOOKAHEAD_DAYS] 天）。
+         *
+         * 只找「开始」不找「结束」：休市期间调用方只需要一个定时器。
+         * 若当天还有未开始的窗口（如午休时的 13:00），返回今天那个。
+         */
+        fun nextWindowStart(instant: Instant, markets: Iterable<Market>): Instant? {
+            var best: Instant? = null
+            for (market in markets.distinct()) {
+                val zone = market.timeZone
+                var date = instant.toLocalDateTime(zone).date
+                for (i in 0 until LOOKAHEAD_DAYS) {
+                    val next = tradingWindows(date, market)
+                        .map { date.atTime(it.first.hour, it.first.minute).toInstant(zone) }
+                        .filter { it > instant }
+                        .minOrNull()
+                    if (next != null) {
+                        if (best == null || next < best) best = next
+                        break
+                    }
+                    date = date.plus(1, DateTimeUnit.DAY)
+                }
+            }
+            return best
+        }
 
         /**
          * 单市场时段。按**市场本地挂钟**判：先查 [MarketHolidays]，再按时段

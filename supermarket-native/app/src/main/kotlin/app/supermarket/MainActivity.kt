@@ -25,8 +25,6 @@ import app.supermarket.glass.glassHazeSource
 import app.supermarket.glass.rememberGlassHaze
 import app.supermarket.model.Quote
 import app.supermarket.model.StockConfig
-import app.supermarket.net.OkHttpGet
-import app.supermarket.store.KlineLoader
 import app.supermarket.ui.GlassProbeScreen
 import app.supermarket.ui.QuoteDetailSheet
 import app.supermarket.ui.QuoteListPage
@@ -70,13 +68,16 @@ class MainActivity : ComponentActivity() {
         val file = java.io.File(filesDir, SupermarketApp.CRASH_FILE)
         val text = runCatching { file.takeIf { it.exists() }?.readText() }.getOrNull()
             ?.takeIf { it.isNotBlank() } ?: return
-        runCatching { file.delete() }
-        runCatching {
+        file.delete()
+        // 弹窗失败（如窗口已销毁）不能反过来把 App 弄崩：这是取证路径，不是主流程
+        try {
             android.app.AlertDialog.Builder(this)
                 .setTitle("上次崩溃（dev）")
                 .setMessage(text.take(1800))
                 .setPositiveButton("知道了", null)
                 .show()
+        } catch (_: Throwable) {
+            // 取证失败就放弃
         }
     }
 }
@@ -98,8 +99,10 @@ private fun SupermarketRoot() {
     val stocks by listVm.stocks.collectAsStateWithLifecycle()
     val quotes by listVm.quotes.collectAsStateWithLifecycle()
 
-    // 详情走势加载器只建一次（原来每次重组都 new 一个 OkHttp 客户端 + 空缓存）
-    val klineLoader = remember { KlineLoader(http = OkHttpGet()) }
+    // 走势加载器来自 DI 单例（TTL 缓存 + LRU 跨弹层复用）。
+    // 以前这里 `remember { KlineLoader(OkHttpGet()) }` 自己又建一个：Hilt 的实例
+    // 从没被用过，且每次 Activity 重建都换一份空缓存。
+    val klineLoader = listVm.klineLoader
 
     // W23：卡片材质换成 haze 玻璃（折射带 + 边缘二次折射），W21 的 Kyant lens 退役。
     // 折射要有东西可弯，所以 W19 撤掉的极光底回来了 —— 实色底上玻璃只剩一条描边。

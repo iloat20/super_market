@@ -4,7 +4,6 @@ import android.content.Context
 import app.supermarket.feed.PollingEngine
 import app.supermarket.net.HttpGet
 import app.supermarket.net.OkHttpGet
-import app.supermarket.source.EastmoneySuggest
 import app.supermarket.source.SinaCatalog
 import app.supermarket.source.Sources
 import app.supermarket.source.SymbolCatalog
@@ -89,10 +88,13 @@ object AppModule {
      *
      * 它与全量目录是两条路：目录只负责「没网也能搜」，搜索本身按关键词问接口
      * （170–380ms）。混成一个会让「目录下载失败」把搜索一起拖死。
+     *
+     * 具体选哪一家只由 [Sources.search] 决定——这里不再重复写一次类名，
+     * 否则「换搜索源」要改两个地方，漏一处就是两套源各跑一半。
      */
     @Provides
     @Singleton
-    fun provideSymbolSearch(): SymbolSearch = EastmoneySuggest()
+    fun provideSymbolSearch(): SymbolSearch = Sources.search
 
     @Provides
     @Singleton
@@ -114,6 +116,8 @@ object AppModule {
         http = http,
         clock = kotlin.time.Clock.System,
         scope = scope,
+        // W36：窗口内 3s、收盘后 60s 宽限、其余时间 0 请求（见 PollCadence）。
+        cadence = app.supermarket.feed.SessionAwareCadence,
     )
 
     /** 走势加载器（详情弹层用）：TTL 缓存 + 增量，失败不抛。 */

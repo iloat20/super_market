@@ -43,45 +43,37 @@ fun formatCompact(value: Double): String {
 }
 
 /**
- * `HH:mm:ss`，null 显示占位。
- * 用 [epochMillis] 传挂钟瞬间，[timeZoneOffsetMinutes] 决定显示时区（默认本机）。
- */
-fun formatClock(epochMillis: Long?, placeholder: String = "—"): String {
-    if (epochMillis == null) return placeholder
-    val l = java.time.Instant.ofEpochMilli(epochMillis)
-        .atZone(java.time.ZoneId.systemDefault())
-    return "${two(l.hour)}:${two(l.minute)}:${two(l.second)}"
-}
-
-/**
  * `HH:mm:ss`（**北京挂钟**）。
  *
- * 与下面按 [epochMillis] 的版本分开：报价时间戳是无时区的北京字段折算来的，
- * 页头秒表也必须显示北京钟点，不能跟着设备时区走（出差到伦敦看 A 股，
- * 秒表写成 02:35 就是错的）。
+ * 报价时间戳是无时区的北京字段折算来的（`beijingToInstant`），页头秒表也必须显示
+ * 北京钟点，不能跟着设备时区走（出差到伦敦看 A 股，秒表写成 02:35 就是错的）。
  */
 fun formatClock(instant: kotlin.time.Instant): String {
     val l = instant.toLocalDateTime(app.supermarket.common.BEIJING_ZONE)
     return "${two(l.hour)}:${two(l.minute)}:${two(l.second)}"
 }
 
-/** `MM-DD HH:mm`，跨日行情的绝对时间（收盘后再打开不会误读成今天） */
-fun formatDateTimeShort(epochMillis: Long?, placeholder: String = "--"): String {
-    if (epochMillis == null) return placeholder
-    val l = java.time.Instant.ofEpochMilli(epochMillis)
-        .atZone(java.time.ZoneId.systemDefault())
-    return "${two(l.monthValue)}-${two(l.dayOfMonth)} ${two(l.hour)}:${two(l.minute)}"
-}
+/**
+ * 展示用固定时区。
+ *
+ * **不是** `ZoneId.systemDefault()`：本项目所有行情时间都在北京时域
+ * （见 [app.supermarket.common.BEIJING_ZONE]），展示再折一次设备时区，就会出现
+ * 「页头 15:35、详情更新时间 08:35」这种同一块屏两个时区。与 `formatClock` 同源。
+ */
+private val DISPLAY_ZONE: java.time.ZoneId = java.time.ZoneId.of("Asia/Shanghai")
 
 /**
  * 详情「更新时间」：同一天给秒，跨天给日期。
  *
  * 只写 `15:35:45` 的话，早上 9 点打开 App 看到的是**上一个交易日**的收盘价，
  * 时间却像是今早的——真机上实际发生过的误读。跨天补成 `11-04 15:35`。
+ *
+ * 时区固定北京（[DISPLAY_ZONE]）：「今天」也按北京日历判，与页头秒表、
+ * 交易日补丁同一时域。设备时区只影响系统 UI，不影响行情时间。
  */
 fun formatUpdateTime(epochMillis: Long?, nowMillis: Long, placeholder: String = "--"): String {
     if (epochMillis == null) return placeholder
-    val zone = java.time.ZoneId.systemDefault()
+    val zone = DISPLAY_ZONE
     val t = java.time.Instant.ofEpochMilli(epochMillis).atZone(zone)
     val now = java.time.Instant.ofEpochMilli(nowMillis).atZone(zone)
     return if (t.toLocalDate() == now.toLocalDate()) {

@@ -125,10 +125,6 @@ object QuoteDetailTexts {
     const val CHART_ERROR = "走势暂不可用 · 点此重试"
     const val CHART_LOADING = "加载走势…"
 
-    /** 空态和失败态是两种含义（今天还没开市 vs 两个源都挂了），文案不能混。 */
-    fun chartPlaceholder(error: String?): String =
-        if (error == null) CHART_EMPTY else CHART_ERROR
-
     // ── 指标标签 ──
     const val OPEN = "今开"
     const val HIGH = "最高"
@@ -177,8 +173,9 @@ fun shouldHideChartSection(region: String, loading: Boolean, empty: Boolean, err
 // ─────────────────────────────────────────────────────────────
 // 走势补丁（Flutter `kline_chart.dart` 的 patchTodayBar / patchLatestPrice）
 //
-// ⚠️ W4 的 ui/KlineChart.kt 落地时若也带这两个函数，删此处、改用那边的
-// （签名一致，语义应保持 1:1）。命名刻意与 Flutter 同名，便于对账。
+// ⚠️ 这两个函数是**主路径**（`QuoteDetailSheet` 每次组合都会挂上），不是工具函数：
+// 新浪日线不含当日、分时尾最多滞后 60s，不补就是「头部是今天的价、图停在昨天」。
+// 曾经只有实现没有调用方（W35 修复），改动时务必保住 `DetailSheetChartStateTest`。
 // ─────────────────────────────────────────────────────────────
 
 /**

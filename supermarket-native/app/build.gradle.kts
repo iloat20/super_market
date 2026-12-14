@@ -36,9 +36,10 @@ android {
         applicationId = if (devChannel) "app.supermarket.dev" else "app.supermarket.compose"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        // 与 Flutter 线保持单调：1.0.8 是 36，本版从 37 起
-        versionCode = 37
-        versionName = if (devChannel) "2.0.0-dev" else "2.0.0"
+        // 与 Flutter 线保持单调：1.0.8 是 36，本版从 37 起；
+        // 2.0.1（W35 详情页修复 + W36 休市停轮询）→ 38
+        versionCode = 38
+        versionName = if (devChannel) "2.0.1-dev" else "2.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // 与 Flutter 版口径一致：只出 arm64-v8a。

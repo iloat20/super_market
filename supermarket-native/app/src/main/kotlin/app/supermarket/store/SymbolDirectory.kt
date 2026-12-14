@@ -6,6 +6,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -45,6 +47,9 @@ sealed interface DirectoryStatus {
  * 缓存数据格式与 Dart 版**同构**：紧凑 `[code, region, name]` 数组，
  * 外加 `savedAt` 时间戳，保证将来可读 Flutter 旧数据。
  *
+ * **[ensureLoaded] 是单飞的**：冷启动预热（5s 后）与订阅弹层首次打开几乎同时
+ * 触发，没有互斥时两次调用会各拉一遍 56 页（112 个请求、目录接口很容易 429）。
+ *
  * @param store 键值存储（文件名应带源 id，换源后不会读到上一个源格式的缓存）
  * @param fetcher 远端目录抓取器
  * @param nowMillis 伪时钟注入（TTL / 冷却判定），默认系统时钟
@@ -60,6 +65,14 @@ class SymbolDirectory(
 
     private val _status = MutableStateFlow<DirectoryStatus>(DirectoryStatus.Idle)
     val status: StateFlow<DirectoryStatus> = _status.asStateFlow()
+
+    /**
+     * 抓取闸门：同一时刻只允许一条加载链在跑。
+     *
+     * 后到的调用者排队，排到时 [ensureLoadedLocked] 的第一行会看到 `Fresh` 直接返回，
+     * 所以「排队」的代价只是一次状态检查，不会二次抓取。
+     */
+    private val loadLock = Mutex()
 
     /** 最近一次抓取失败的时间（冷却期内不再打免费接口） */
     private var lastFailureAt: Long? = null
@@ -82,6 +95,10 @@ class SymbolDirectory(
      * 全量抓取（[AppConfig.SYMBOL_RETRY_COOLDOWN]）。
      */
     suspend fun ensureLoaded(force: Boolean = false) {
+        loadLock.withLock { ensureLoadedLocked(force) }
+    }
+
+    private suspend fun ensureLoadedLocked(force: Boolean) {
         if (_status.value is DirectoryStatus.Fresh && !force) return
 
         val failureAt = lastFailureAt

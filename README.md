@@ -9,7 +9,10 @@ Jetpack Compose 写的个人盯盘 App：只在前台轮询，无账号、无推
 
 - **三地行情**：沪深 / 港股 / 美股，新浪主源 + 腾讯备源，按标的 failover，单源挂掉不影响整页
 - **液态玻璃**：haze 2.2 采样极光底做折射带 + 边缘二次折射，API 31 以下退回自绘斜面
-- **细节**：分时 / 日K 详情弹层、订阅管理、陈旧报价（收盘快照）标记、停牌角标、崩溃取证（dev 包）
+- **细节**：分时 / 日K 详情弹层（当日那根 K 线用实时报价补上，不再停在昨天）、订阅管理、
+  陈旧报价（收盘快照）标记、停牌角标、失败可点重试、崩溃取证（dev 包）
+- **省电**：只在行情窗口内轮询（3s）；午休 / 收盘后 / 夜里 / 周末**0 请求**，
+  定时器直接拨到下一个开盘，回前台立刻补一轮
 - **工程**：AGP 9 内置 Kotlin、Kotlin 2.5、KSP2、Hilt、R8 full mode、Baseline Profile、
   core library desugaring（minSdk 24）、16 KB 页对齐、predictive back
 
@@ -34,7 +37,7 @@ server/supermarket-gateway/  Rust 行情网关（axum）
 ```powershell
 cd supermarket-native
 $env:JAVA_HOME='C:\path\to\jdk-21'
-.\gradlew.bat :app:assembleRelease            # app.supermarket.compose / 2.0.0
+.\gradlew.bat :app:assembleRelease            # app.supermarket.compose / 2.0.1
 .\gradlew.bat :app:assembleRelease -PdevChannel=true   # app.supermarket.dev（可覆盖旧 dev 版）
 ```
 
@@ -44,7 +47,7 @@ $env:JAVA_HOME='C:\path\to\jdk-21'
 ## 测试
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest              # 303 条单测 + 截图基线比对
+.\gradlew.bat :app:testDebugUnitTest              # 359 条单测 + 截图基线比对
 .\gradlew.bat :app:recordRoborazziDebug           # 改了视觉、要重录基线时
 ```
 

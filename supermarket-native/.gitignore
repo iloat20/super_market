@@ -1,5 +1,10 @@
-# ?????????
+# 签名与密钥：绝不入库
 keystore.properties
 keystore/
 *.jks
 *.keystore
+
+# 只出 arm64-v8a（见 app/build.gradle.kts 的 ndk.abiFilters）；
+# build-android.sh 会顺手编出另外两个 ABI，产物别入库，纯占体积
+app/src/main/jniLibs/armeabi-v7a/
+app/src/main/jniLibs/x86_64/

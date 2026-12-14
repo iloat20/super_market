@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.supermarket.glass.GlassPalette
 import app.supermarket.glass.GlassRadius
+import app.supermarket.common.BeijingClock
 import app.supermarket.common.MarketSession
 import app.supermarket.common.SystemBeijingClock
 import app.supermarket.glass.GlassFills
@@ -69,9 +71,11 @@ fun QuoteDetailSheet(
     quote: Quote,
     loader: KlineLoader,
     onDismiss: () -> Unit,
+    /** 注入时钟：竞价判定与「更新时间」的跨日比较都用它（测试钉死，不受墙钟影响） */
+    clock: BeijingClock = SystemBeijingClock,
 ) {
     GlassSheetHost(onDismiss = onDismiss) {
-        DetailSheetContent(stock = stock, quote = quote, loader = loader)
+        DetailSheetContent(stock = stock, quote = quote, loader = loader, clock = clock)
     }
 }
 
@@ -93,9 +97,13 @@ fun DetailSheetContent(
     quote: Quote,
     loader: KlineLoader,
     modifier: Modifier = Modifier,
+    clock: BeijingClock = SystemBeijingClock,
 ) {
     // 美股默认日 K（美东跨日，分时图对国内用户没意义）；A/港默认分时
     var mode by remember(stock.key) { mutableStateOf(defaultChartMode(stock.region)) }
+    // 「点此重试」的真实计数器：produceState 的 key，+1 就重新拉一次。
+    // 之前文案写着「点此重试」但没有点击处理，也没有重拉路径（纯装饰的错误态）。
+    var chartAttempt by remember(stock.key) { mutableIntStateOf(0) }
     val scroll = rememberScrollState()
 
     // 真机（API≥31）且页面根提供了 haze 源 → 走折射 + 轻膜；否则（Robolectric 基线、
@@ -139,46 +147,73 @@ fun DetailSheetContent(
                 // ⚠️ 走势数据只跟 mode/stock 走，**不跟 quote 走**（见类注释）
                 val chart by produceState(
                     initialValue = ChartData(),
-                    key1 = stock.key,
-                    key2 = mode,
+                    // ①② 数据身份；③ 重试计数（变化就重新拉一次，先把 loading 归位）
+                    stock.key,
+                    mode,
+                    chartAttempt,
                 ) {
+                    value = ChartData()
                     // W20：整个加载块兜底。走势是装饰性数据，任何异常都不许打断组合
                     // —— 之前真机点卡片直接闪退，就是异常从这里冒到了 compose。
                     value = runCatching {
                         when (mode) {
                             ChartMode.DAILY -> {
                                 val r = loader.loadDaily(stock)
-                                ChartData(bars = r.data, error = (r as? KlineResult.Failed)?.reason)
+                                ChartData(
+                                    bars = r.data,
+                                    loading = false,
+                                    error = (r as? KlineResult.Failed)?.reason,
+                                )
                             }
                             ChartMode.INTRADAY -> {
                                 val r = loader.loadIntraday(stock)
-                                ChartData(points = r.data, error = (r as? KlineResult.Failed)?.reason)
+                                ChartData(
+                                    points = r.data,
+                                    loading = false,
+                                    error = (r as? KlineResult.Failed)?.reason,
+                                )
                             }
                         }
                     }.getOrElse {
-                        ChartData(error = "走势加载失败（${it::class.simpleName}）")
+                        ChartData(
+                            loading = false,
+                            error = "走势加载失败（${it::class.simpleName}）",
+                        )
                     }
                 }
 
                 ModeTabs(mode) { mode = it }
 
-                val empty = isChartEmpty(mode, chart.bars, chart.points)
+                // 主路径补丁（W35）：新浪日线**不含当日**、分时线尾最多滞后 60s。
+                // 不补的话弹层里同时出现「头部 1688.88 / 图上最后一根还是昨天」。
+                // key 用 chart 数据 + quote 的等值语义：价格与时间戳都没动的帧
+                // （只有成交额变化）不会重建列表，也就不会重绘。
+                val bars = remember(chart.bars, quote) { patchTodayBar(chart.bars, quote) }
+                val points = remember(chart.points, quote) { patchLatestPrice(chart.points, quote) }
+
+                val empty = isChartEmpty(mode, bars, points)
                 // W26：竞价时段（09:15–09:30）走势接口常常还没出第一根，报错文案会在
                 // 开盘前刷一屏「走势加载失败」—— 那是没成交，不是故障，按「加载中」处理。
-                val auction = MarketSession.ofRegions(SystemBeijingClock, listOf(stock.region)).isCallAuction
+                val auction = MarketSession.ofRegions(clock, listOf(stock.region)).isCallAuction
                 val chartError = if (auction) null else chart.error
-                if (shouldHideChartSection(stock.region, loading = chart.loading, empty = empty, error = chartError)) {
-                    ChartPlaceholder(
-                        text = when {
-                            chartError != null -> QuoteDetailTexts.CHART_ERROR
-                            chart.loading || auction -> QuoteDetailTexts.CHART_LOADING
-                            else -> QuoteDetailTexts.CHART_EMPTY
-                        },
-                    )
-                } else {
-                    KlineChart(
-                        bars = chart.bars,
-                        points = chart.points,
+                when {
+                    // 美股拿不到数据时**整块收起**（W4 产品口径）：美股分时收盘必空是常态，
+                    // 一个永远修不好的重试按钮只会让人怀疑 App 坏了。
+                    shouldHideChartSection(stock.region, chart.loading, empty, chartError) -> Unit
+
+                    chart.loading || (auction && empty) ->
+                        ChartPlaceholder(QuoteDetailTexts.CHART_LOADING)
+
+                    // 「点此重试」必须真的能重试：文案与行为对不上是最难查的缺陷之一
+                    chartError != null -> ChartPlaceholder(QuoteDetailTexts.CHART_ERROR) {
+                        chartAttempt++
+                    }
+
+                    empty -> ChartPlaceholder(QuoteDetailTexts.CHART_EMPTY)
+
+                    else -> KlineChart(
+                        bars = bars,
+                        points = points,
                         mode = mode,
                         previousClose = quote.previousClose,
                         modifier = Modifier
@@ -187,7 +222,7 @@ fun DetailSheetContent(
                     )
                 }
 
-                Metrics(quote, stock.region)
+                Metrics(quote, stock.region, nowMillis = clock.now().toEpochMilliseconds())
             }
 
             // 顶部磨砂带：随滚动量浮出，与边缘光学同一套语言（只有渐变 + 发丝线）
@@ -319,23 +354,27 @@ private fun ModeTabs(mode: ChartMode, onSelect: (ChartMode) -> Unit) {
 }
 
 @Composable
-private fun ChartPlaceholder(text: String) {
+private fun ChartPlaceholder(text: String, onRetry: (() -> Unit)? = null) {
+    // 失败态是可点的：文案写着「点此重试」，行为就必须真的有重试；
+    // 没有 onRetry 的两种态（加载中 / 暂无数据）保持纯文本，不伪造可点性。
+    val base = Modifier
+        .fillMaxWidth()
+        .height(182.dp)
     Text(
         text = text,
-        color = GlassPalette.inkSoft,
+        color = if (onRetry != null) GlassPalette.action else GlassPalette.inkSoft,
         fontSize = 12.sp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(182.dp)
+        modifier = (if (onRetry != null) base.clickable(onClick = onRetry) else base)
             .padding(24.dp),
     )
 }
 
 /** 八宫格指标（两列）。 */
 @Composable
-private fun Metrics(quote: Quote, region: String) {
-    val now = System.currentTimeMillis()
-    val cells = remember(quote, region) { metricCells(quote, region, now) }
+private fun Metrics(quote: Quote, region: String, nowMillis: Long) {
+    // nowMillis 也进 key：弹层一直开着跨过零点时，「今天/昨天」要跟着变，
+    // 否则「更新时间」会停在 `11-03 15:00` 而当天其实已经是 11-04。
+    val cells = remember(quote, region, nowMillis) { metricCells(quote, region, nowMillis) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         cells.chunked(2).forEach { row ->
             Row(

@@ -101,6 +101,7 @@ class SpecParityTest {
             "config.pollIntervalMs" to ms(AppConfig.POLL_INTERVAL.inWholeMilliseconds),
             "config.pollFailoverAfter" to AppConfig.POLL_FAILOVER_AFTER.toString(),
             "config.pollBackoffMaxMs" to ms(AppConfig.POLL_BACKOFF_MAX.inWholeMilliseconds),
+            "config.pollSettleAfterCloseMs" to ms(AppConfig.POLL_SETTLE_AFTER_CLOSE.inWholeMilliseconds),
             "config.restTimeoutMs" to ms(AppConfig.REST_TIMEOUT.inWholeMilliseconds),
             "config.maxRawBytes" to AppConfig.MAX_RAW_BYTES.toString(),
             "config.httpIdleTimeoutMs" to ms(AppConfig.HTTP_IDLE_TIMEOUT.inWholeMilliseconds),

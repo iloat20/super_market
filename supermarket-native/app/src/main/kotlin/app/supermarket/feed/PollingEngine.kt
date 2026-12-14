@@ -20,6 +20,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * 3s 轮询状态机：**主备双内核 + 自动故障切换**（Flutter `PollingQuoteFeed` 1:1 平移）。
@@ -37,7 +38,10 @@ import kotlin.time.Duration.Companion.days
  * 2. **防倒退**：[ratchet] 只增不减；**先挡未来时间戳**（> now + 1day 丢弃，
  *    防脏时间戳永久封死棘轮），再挡 `ms < previous`；同刻走 [QuoteArbiter.shouldApply]
  * 3. **失败退避**：`factor = 1 shl backoffLevel`（cap 4），
- *    `delay = (interval * factor).coerceAtMost(POLL_BACKOFF_MAX)`
+ *    `delay = (interval * factor).coerceAtMost(max(POLL_BACKOFF_MAX, interval))`；
+ *    `interval` 由 [cadence] 给：默认恒定 3s，生产注入 [SessionAwareCadence]
+ *    （休市期间直接睡到下一个行情窗口，**0 请求**）。上限跟着基础节律走，
+ *    休市的长等待不会被「30s 上限」砍短
  * 4. **切源**：连续 3 次失败换下一内核；[IllegalArgumentException]（scheme 错）
  *    单独报配置错误，**不计失败/不切源/不退避**
  * 5. **补位**：主链不覆盖或漏行的美股由 [regionBackup] 补；补位失败只提示
@@ -52,6 +56,11 @@ class PollingEngine(
     private val http: HttpGet,
     private val clock: Clock,
     private val scope: CoroutineScope,
+    /**
+     * 基础节律。默认 3s 恒定：状态机契约（单飞 / 退避 / 切源）与「现在几点」无关，
+     * 测试不该因为跑在夜里而变红。生产在 `AppModule` 注入 [SessionAwareCadence]。
+     */
+    private val cadence: PollCadence = fixedCadence(),
 ) {
     init {
         require(chain.isNotEmpty()) { "chain 至少要有一个内核" }
@@ -201,11 +210,16 @@ class PollingEngine(
         loopJob = null
     }
 
-    /** 下一次轮询的延迟：正常节奏，或退避后的节奏。 */
+    /** 下一次轮询的延迟：基础节律（时段感知），失败时在其上乘退避系数。 */
     private fun delayOf(): Duration {
-        if (backoffLevel <= 0) return AppConfig.POLL_INTERVAL
+        val base = cadence.intervalFor(stocks, clock.now())
+        if (backoffLevel <= 0) return base
         val factor = 1 shl backoffLevel.coerceIn(0, 4)
-        return (AppConfig.POLL_INTERVAL * factor).coerceAtMost(AppConfig.POLL_BACKOFF_MAX)
+        // 上限跟着基础节律走：休市的长等待时「cap 30s」会把节律反过来砍短。
+        // 反过来，基础节律已经 ≥30s 时退避不再加长——退避的目的是别用 3s 打爆
+        // 一个挂掉的源，不是给休市加戏（那里本来就没有请求）。
+        val cap = maxOf(AppConfig.POLL_BACKOFF_MAX, base)
+        return (base * factor).coerceAtMost(cap)
     }
 
     private suspend fun pollOnce() {
@@ -372,8 +386,16 @@ class PollingEngine(
         }
 
         if (backoffLevel > 0) {
+            val wait = delayOf()
+            // 休市停轮询：这个长等待不是「退避」，是「市场关了，下一个窗口再见」。
+            // 对着用户说「已放慢到 64800s 重试」既难读也是假话——今晚不会重试。
+            // 此时没有请求可发，状态按「有数据」算（最后一次成功拿到的价格仍然有效）。
+            if (wait >= IDLE_WAIT_THRESHOLD) {
+                _status.value = FeedStatus.Connected(null)
+                return
+            }
             _status.value = FeedStatus.Error(
-                "行情源暂时都不通：${describe(error)}（已放慢到 ${delayOf().inWholeSeconds}s 重试）",
+                "行情源暂时都不通：${describe(error)}（已放慢到 ${wait.inWholeSeconds}s 重试）",
             )
         } else if (_status.value == FeedStatus.Connecting) {
             _status.value = FeedStatus.Error(describe(error))
@@ -432,6 +454,14 @@ class PollingEngine(
     }
 
     private companion object {
+        /**
+         * 等待超过这个量级就不再是「退避」，而是「休市停轮询」。
+         *
+         * 退避上限是 30s，正常节律是 3s；5 分钟只有「睡到下一个行情窗口」才能达到。
+         * 用它区分两种长等待，是为了不在休市时对用户说「已放慢到 64800s 重试」。
+         */
+        val IDLE_WAIT_THRESHOLD = 5.minutes
+
         /**
          * 低于这个量级的「未来」时间戳按设备时钟偏差处理，不丢弃。
          * 一天的余量同时容得下设备时钟不准，又能兜住「越界月份被归一化成下一年」

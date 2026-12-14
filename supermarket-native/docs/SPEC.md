@@ -38,6 +38,7 @@
 | config.pollIntervalMs | 3000 | 300ms 实测「越快越旧」，3000ms 得 17.9 次/分 |
 | config.pollFailoverAfter | 3 | 连续 3 次失败换源 |
 | config.pollBackoffMaxMs | 30000 | 全源失败退避上限 |
+| config.pollSettleAfterCloseMs | 60000 | 收盘后收尾：仍按 3s 抓官方收盘价，过后**完全停轮询**（W36） |
 | config.restTimeoutMs | 10000 | 单次请求超时 |
 | config.maxRawBytes | 524288 | 响应体硬上限 512KB |
 | config.httpIdleTimeoutMs | 15000 | 连接池空闲 > 轮询间隔，避免重建 |
@@ -143,6 +144,17 @@ UI 侧 `ui/FreshnessTicker.kt` 的 `rememberQuoteStale` 在判决线上**重组�
   5xx 重试、4xx/429 立刻放弃。
 - 覆盖缺口：目录未拉全时 `Connected(coverageGap = true)`，页头据此标注，不假装全市场。
 - 搜索：`SymbolSearch` 250ms 防抖 + `requestSeq` 防串词（后发请求先回也要丢弃旧结果）。
+- 轮询节律（W36）：`PollCadence` 决定「多久问一次」，与「失败怎么办」的状态机解耦。
+  生产用 `SessionAwareCadence`：**有行情才轮询，休市 0 请求**。
+  - 行情窗口（`MarketSession.tradingWindows`）：沪深 09:15–11:30 / 13:00–15:00，
+    港股 09:00–12:00 / 13:00–16:10（含收市竞价，半日市到 12:10），美股 09:30–16:00 ET
+    （半日市 13:00）。窗口内 3s。
+  - 窗口外（未开盘 / 午休 / 已收盘 / 周末 / 节假日）：不发请求，定时器直接拨到
+    **下一个窗口开始**；`resume()` / `updateStocks()` 仍会立刻补一轮。
+  - 收盘后 `config.pollSettleAfterCloseMs` 内继续 3s：官方收盘价常在收盘后几秒
+    才落地，收盘即停会把最后一笔定格在收盘前 3 秒。过后彻底停。
+  - 按**订阅市场并集**判：只要有一只票在窗口内（如 A 收盘、港股 16:10 前）就是 3s。
+  - 退避乘在基础节律上、上限 `max(30s, 基础节律)`：休市的长等待不会被砍短。
 
 ## 7. 与 Flutter 的已知偏离（明账）
 

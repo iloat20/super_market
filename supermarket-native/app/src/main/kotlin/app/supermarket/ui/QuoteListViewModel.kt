@@ -7,6 +7,7 @@ import app.supermarket.feed.FeedStatus
 import app.supermarket.feed.PollingEngine
 import app.supermarket.model.Quote
 import app.supermarket.model.StockConfig
+import app.supermarket.store.KlineLoader
 import app.supermarket.store.SymbolDirectory
 import app.supermarket.store.WatchlistRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -30,6 +31,14 @@ class QuoteListViewModel @Inject constructor(
     private val watchlist: WatchlistRepository,
     private val engine: PollingEngine,
     private val directory: SymbolDirectory,
+    /**
+     * 走势加载器：**与 DI 同一个单例**。
+     *
+     * 以前 `MainActivity` 里 `remember { KlineLoader(http = OkHttpGet()) }` 自己又建了
+     * 一个：Hilt 提供的那个从没被用过，而每次 Activity 重建都换一份空 LRU 缓存
+     * （30s TTL 形同虚设，弹层切股票会重复拉同一份日线）。
+     */
+    val klineLoader: KlineLoader,
 ) : ViewModel() {
 
     private val _stocks = MutableStateFlow<List<StockConfig>>(emptyList())

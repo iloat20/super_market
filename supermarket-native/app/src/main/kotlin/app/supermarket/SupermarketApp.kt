@@ -23,13 +23,16 @@ class SupermarketApp : Application() {
     private fun installCrashLogger() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            runCatching {
+            // 崩溃取证本身绝不能再抛（否则会盖掉原始堆栈）
+            try {
                 File(filesDir, CRASH_FILE).writeText(
                     buildString {
                         appendLine("${error.javaClass.name}: ${error.message}")
                         appendLine(error.stackTraceToString())
                     },
                 )
+            } catch (_: Throwable) {
+                // 取证失败就放弃，原异常继续走系统处理
             }
             previous?.uncaughtException(thread, error)
         }

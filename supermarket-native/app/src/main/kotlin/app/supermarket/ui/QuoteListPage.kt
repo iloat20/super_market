@@ -47,11 +47,11 @@ import app.supermarket.model.StockConfig
  * 对应 Flutter `quote_list_page.dart` 的职责：
  * - 页头：太极（订阅管理）+ 秒表 + 时段角标，见 [QuoteListHeader]
  * - 订阅列表 + 每票一个报价（[QuoteListViewModel] 用 StateFlow 承载）
- * - 3s 轮询由 [app.supermarket.feed.PollingEngine] 驱动
+ * - 轮询由 [app.supermarket.feed.PollingEngine] 驱动：行情窗口内 3s，休市 0 请求
  * - **只在前台**：切后台立刻停轮询、回前台立刻补一轮
  *
  * 产品纪律：**没有 `RefreshIndicator`**（Flutter 版已明确去掉——转圈塞列表顶，
- * 且是唯一刷新入口）；靠 3s 自动轮询。
+ * 且是唯一刷新入口）；靠窗口内的 3s 自动轮询。
  */
 @Composable
 fun QuoteListPage(
@@ -68,7 +68,7 @@ fun QuoteListPage(
 
     // 行情到达计数：太极每 +1 转一格。
     // 用 StateFlow 的去重能力：价格没变 → 同一个 map → 不发射 → 不转一格
-    // （收盘后快照照样每 3s 来一次，但太极不能动）。
+    // （收盘 60s 宽限内快照还会来几帧，但价格不变 → 太极不动）。
     var quoteTicks by remember { mutableIntStateOf(0) }
     LaunchedEffect(quotes) {
         if (quotes.isNotEmpty()) quoteTicks++
