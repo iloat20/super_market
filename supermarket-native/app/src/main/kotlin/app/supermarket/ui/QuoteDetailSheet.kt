@@ -186,10 +186,21 @@ fun DetailSheetContent(
 
                 // 主路径补丁（W35）：新浪日线**不含当日**、分时线尾最多滞后 60s。
                 // 不补的话弹层里同时出现「头部 1688.88 / 图上最后一根还是昨天」。
-                // key 用 chart 数据 + quote 的等值语义：价格与时间戳都没动的帧
-                // （只有成交额变化）不会重建列表，也就不会重绘。
-                val bars = remember(chart.bars, quote) { patchTodayBar(chart.bars, quote) }
-                val points = remember(chart.points, quote) { patchLatestPrice(chart.points, quote) }
+                // key 收窄到图表真正依赖的字段（时间戳/价/量额/开高低），**不拿整只 Quote**：
+                // 成交额、涨跌额、交易状态不进图，变化时不应重建列表。
+                // 补丁结果与旧值等值时 patch 函数原样返回旧列表（引用相等 → 下游跳过重绘）。
+                val bars = remember(
+                    chart.bars,
+                    quote.timestampMillis,
+                    quote.price,
+                    quote.volume,
+                    quote.open,
+                    quote.high,
+                    quote.low,
+                ) { patchTodayBar(chart.bars, quote) }
+                val points = remember(chart.points, quote.timestampMillis, quote.price) {
+                    patchLatestPrice(chart.points, quote)
+                }
 
                 val empty = isChartEmpty(mode, bars, points)
                 // W26：竞价时段（09:15–09:30）走势接口常常还没出第一根，报错文案会在
@@ -218,7 +229,7 @@ fun DetailSheetContent(
                         previousClose = quote.previousClose,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(182.dp),
+                            .height(KlineChartHeight),
                     )
                 }
 
@@ -357,9 +368,10 @@ private fun ModeTabs(mode: ChartMode, onSelect: (ChartMode) -> Unit) {
 private fun ChartPlaceholder(text: String, onRetry: (() -> Unit)? = null) {
     // 失败态是可点的：文案写着「点此重试」，行为就必须真的有重试；
     // 没有 onRetry 的两种态（加载中 / 暂无数据）保持纯文本，不伪造可点性。
+    // 高度必须与真图一致（KlineChartHeight）：占位块矮一截的话，数据到达那一下整页会顶一下。
     val base = Modifier
         .fillMaxWidth()
-        .height(182.dp)
+        .height(KlineChartHeight)
     Text(
         text = text,
         color = if (onRetry != null) GlassPalette.action else GlassPalette.inkSoft,

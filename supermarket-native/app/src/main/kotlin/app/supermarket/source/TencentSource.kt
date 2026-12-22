@@ -6,7 +6,6 @@ import app.supermarket.model.Quote
 import app.supermarket.model.StockConfig
 import app.supermarket.model.TradingStatus
 import java.net.URI
-import java.util.GregorianCalendar
 
 /**
  * 腾讯财经行情源（备份内核，**不需要 Key**）——主备链的备胎。
@@ -236,28 +235,5 @@ private fun hkTimeMillis(raw: String): Long? {
     )
 }
 
-/**
- * 年月日时分秒范围钉死（与新浪侧同一组界）。GregorianCalendar 对超界值
- * **不抛**：13 月会归一化成下一年、25 点归一化成次日——脏行必须在这里判死。
- * 漏掉的后果不是「这一行解析失败」，是一个**未来时间戳**进入只增不减的
- * 防倒退棘轮（Flutter 侧腾讯路曾漏过这道校验，见 tencent_source.dart 注释）。
- */
-private fun checkedMillis(y: Int, mo: Int, d: Int, h: Int, mi: Int, s: Int): Long? {
-    val ok = y in 2000..2100 && mo in 1..12 && d in 1..31 &&
-        h in 0..23 && mi in 0..59 && s in 0..59
-    if (!ok) return null
-    return GregorianCalendar(y, mo - 1, d, h, mi, s)
-        .apply { set(GregorianCalendar.MILLISECOND, 0) }
-        .timeInMillis
-}
-
-/** 现价 + 昨收 → (涨跌额, 涨跌幅%)。昨收缺失/非正时归零。与 Dart 运算顺序一致。 */
-private fun deriveChange(price: Double, prevClose: Double?): Pair<Double, Double> {
-    if (prevClose == null || prevClose <= 0.0) return 0.0 to 0.0
-    val change = price - prevClose
-    return change to change / prevClose * 100
-}
-
-/** 报文数值字段 → Double。空串、`-`、NaN、Infinity 一律 null（同 Dart `_num`）。 */
-private fun String.toWireDouble(): Double? =
-    if (isEmpty()) null else toDoubleOrNull()?.takeIf { it.isFinite() }
+// 时间折算（checkedMillis）、涨跌派生（deriveChange）、字段数值化（toWireDouble）
+// 与新浪共用 SinaSource.kt 里的同包 internal 单出处 —— 两份副本逐行相同，不在这里再写一遍。

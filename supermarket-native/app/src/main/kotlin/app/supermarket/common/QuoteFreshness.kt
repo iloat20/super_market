@@ -68,3 +68,23 @@ object QuoteFreshness {
         return if (remaining > STALE_AFTER_MILLIS) STALE_AFTER_MILLIS else remaining
     }
 }
+
+/**
+ * 这条报价是不是「只能当收盘价看」（W38）。
+ *
+ * 盘前与集合竞价里，数据源常把**昨收**填进现价、涨跌填 0：卡片于是渲染成
+ * `16.81  0.00  0.00%`，读起来像「今天平盘」——可那时候一笔成交都没有，
+ * 这个 0 既不是今天的涨跌，也不是昨天的涨跌，它只是「没有数据」的占位。
+ *
+ * 判据刻意收窄到三个条件同时成立，避免误伤：
+ * - 时段是 [MarketSession.PreOpen] / [MarketSession.CallAuction]；
+ * - 涨跌额与涨跌幅**都是 0**；
+ * - 有价（无数据的占位卡另有「--」呈现）。
+ *
+ * 港股竞价时段会给出真实参考价（涨跌非 0），那种帧照常按涨跌渲染——它是有信息的。
+ */
+fun Quote.showsLastCloseOnly(session: MarketSession): Boolean =
+    hasData &&
+        (session is MarketSession.PreOpen || session is MarketSession.CallAuction) &&
+        change == 0.0 &&
+        changePercent == 0.0

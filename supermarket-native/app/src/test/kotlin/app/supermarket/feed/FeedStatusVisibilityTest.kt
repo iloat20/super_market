@@ -8,12 +8,12 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * W26 回归：集合竞价时**不出错误提示条**。
+ * W26 / W37 回归：**只在「该有报价」的时段显示覆盖缺口**。
  *
- * 竞价的真相是「还没成交」，不是「行情坏了」；引擎把「本轮没返回行情」判成缺口
- * 是事实，但显示要由时段决定。这里锁的是那条显示规则本身，不启动 Compose。
+ * 盘前（09:13）、集合竞价、午休、收盘后、周末，数据源本来就不给新价；引擎判
+ * 「本轮没返回行情」是事实，但不是故障。显示只由时段决定，判断留在状态机。
  *
- * 时间用 UTC 给（北京 09:16 = UTC 01:16），避免依赖本机时区。
+ * 时间用 UTC 给（北京 09:13 = UTC 01:13），避免依赖本机时区。
  */
 class FeedStatusVisibilityTest {
 
@@ -21,10 +21,17 @@ class FeedStatusVisibilityTest {
         override fun now(): Instant = instant
     }
 
-    private fun sessionAt(utc: String): MarketSession =
-        MarketSession.ofRegions(FixedClock(Instant.parse("2026-12-14T${utc}Z")), listOf("SH"))
+    private fun sessionAt(utc: String, date: String = "2026-12-14", regions: List<String> = listOf("SH")): MarketSession =
+        MarketSession.ofRegions(FixedClock(Instant.parse("${date}T${utc}Z")), regions)
 
-    private val gap = "本轮有 1 只标的没返回行情，它们会停在旧价"
+    private val gap = "本轮有 3 只标的没返回行情，暂时还没有报价"
+
+    @Test
+    fun preOpenHidesCoverageGap() {
+        // 09:13 / 09:05 北京 = 01:13 / 01:05 UTC：盘前连撮合都没开始
+        assertNull(FeedStatus.Connected(gap).visibleError(sessionAt("01:13:00")))
+        assertNull(FeedStatus.Connected(gap).visibleError(sessionAt("01:05:00")))
+    }
 
     @Test
     fun callAuctionHidesCoverageGap() {
@@ -38,6 +45,27 @@ class FeedStatusVisibilityTest {
         // 09:31 / 14:00 北京 = 01:31 / 06:00 UTC
         assertEquals(gap, FeedStatus.Connected(gap).visibleError(sessionAt("01:31:00")))
         assertEquals(gap, FeedStatus.Connected(gap).visibleError(sessionAt("06:00:00")))
+    }
+
+    @Test
+    fun lunchBreakHidesCoverageGap() {
+        // 12:30 北京 = 04:30 UTC（A 股午休；订阅里有港股时同样是午休）
+        assertNull(FeedStatus.Connected(gap).visibleError(sessionAt("04:30:00")))
+        assertNull(
+            FeedStatus.Connected(gap)
+                .visibleError(sessionAt("04:30:00", regions = listOf("SZ", "HK")))
+        )
+    }
+
+    @Test
+    fun closedAndWeekendHideCoverageGap() {
+        // 20:00 北京 = 12:00 UTC（已收盘）
+        assertNull(FeedStatus.Connected(gap).visibleError(sessionAt("12:00:00")))
+        // 周六 10:00 北京 = 02:00 UTC（2026-12-19 是周六）
+        assertNull(
+            FeedStatus.Connected(gap)
+                .visibleError(sessionAt("02:00:00", date = "2026-12-19"))
+        )
     }
 
     @Test

@@ -1,6 +1,7 @@
 package app.supermarket
 
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -87,6 +88,16 @@ object AppConfig {
 
     /** 搜索防抖 */
     val SEARCH_DEBOUNCE = 250.milliseconds
+
+    // ── 节假日日历自动更新（F7）─────────────────────────────
+    /**
+     * 动态节假日拉取失败 / 数据源尚未发布（空表）/ 报文不合格后的冷却。
+     *
+     * 6 小时：既不会每次回前台都去打第三方接口（timor / nager 都是免费源，禁不起
+     * 高频刷），又能在「国务院上午公布、用户下午打开」这种场景当天就能拿到。
+     * 冷却起点（epoch 毫秒）随 `holiday_state.json` 落盘，进程重启也守冷却。
+     */
+    val HOLIDAY_RETRY_COOLDOWN = 6.hours
 
     /**
      * 冷启动后多久预热全市场目录。

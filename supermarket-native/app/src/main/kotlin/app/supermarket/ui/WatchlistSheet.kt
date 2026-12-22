@@ -3,6 +3,7 @@ package app.supermarket.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,28 +42,41 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.drop
+import kotlin.math.roundToInt
 import app.supermarket.glass.GlassPalette
 import app.supermarket.glass.GlassRadius
 import app.supermarket.glass.GlassFills
@@ -103,6 +118,7 @@ fun WatchlistSheet(
             onAddByCode = vm::addByCode,
             onRemove = vm::remove,
             onCommit = { vm.commit(onSaved = onDismiss) },
+            onMove = vm::move,
         )
     }
 }
@@ -121,6 +137,7 @@ internal fun WatchlistSheetCard(
     onAddByCode: () -> Unit,
     onRemove: (StockConfig) -> Unit,
     onCommit: () -> Unit,
+    onMove: (Int, Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.82f).dp
@@ -131,6 +148,46 @@ internal fun WatchlistSheetCard(
     val haze = LocalGlassHaze.current != null && supportsGlassHaze
     // W26e：Scaffold 不再代劳系统栏 inset，弹层底部自己让出导航条。
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    // 拖动排序状态：手势闭包读最新草稿/回调，组合期的旧值不能进闭包。
+    val latestDraft by rememberUpdatedState(ui.draft)
+    val latestOnMove = rememberUpdatedState(onMove)
+    val reorder = remember { WatchlistReorderState { from, to -> latestOnMove.value(from, to) } }
+    val scrollState = rememberScrollState()
+    // 列表可视区（root 坐标）：拖到上下边缘时判断要不要自动滚动
+    var viewport by remember { mutableStateOf(Rect.Zero) }
+    val density = LocalDensity.current
+
+    // 拖到可视区上下边缘时自动滚动：最多 30 只，只靠一屏拖不到远处。
+    // 被拖行留在手指底下（滚动多少补回多少），让位判断在 onAutoScroll 里继续走。
+    LaunchedEffect(reorder.draggingKey) {
+        if (reorder.draggingKey == null) return@LaunchedEffect
+        val edgePx = with(density) { 56.dp.toPx() }
+        val maxStepPx = with(density) { 9.dp.toPx() }
+        while (true) {
+            withFrameNanos { }
+            val key = reorder.draggingKey ?: break
+            val slotTop = reorder.slotTop(key) ?: continue
+            val stride = reorder.rowStridePx
+            if (stride <= 0f || viewport.height <= 0f) continue
+            val visualCenter =
+                viewport.top + slotTop - scrollState.value + stride / 2f + reorder.dragOffset
+            val topEdge = viewport.top + edgePx
+            val bottomEdge = viewport.bottom - edgePx
+            val dir = when {
+                visualCenter < topEdge && scrollState.value > 0 -> -1
+                visualCenter > bottomEdge && scrollState.canScrollForward -> 1
+                else -> 0
+            }
+            if (dir == 0) continue
+            val over = if (dir < 0) topEdge - visualCenter else visualCenter - bottomEdge
+            val step = (over / edgePx).coerceIn(0.25f, 1f) * maxStepPx * dir
+            val before = scrollState.value
+            scrollState.scrollBy(step)
+            val scrolled = (scrollState.value - before).toFloat()
+            if (scrolled != 0f) reorder.onAutoScroll(scrolled)
+        }
+    }
 
     GlassSurface(
         radius = GlassRadius.Watchlist,
@@ -158,56 +215,78 @@ internal fun WatchlistSheetCard(
                 focus = focus,
             )
             ui.hint?.let { HintRow(it) }
-            Column(
+            Box(
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, bottom = 14.dp + navBottom),
+                    .fillMaxWidth()
+                    .onGloballyPositioned { viewport = it.boundsInRoot() },
             ) {
-                if (query.isNotEmpty()) {
-                    SectionLabel("搜索结果")
-                    if (ui.results.isEmpty() && !ui.canAddByCode) {
-                        EmptyRow(ui.emptyHint)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState)
+                        .padding(start = 16.dp, end = 16.dp, bottom = 14.dp + navBottom),
+                ) {
+                    if (query.isNotEmpty()) {
+                        SectionLabel("搜索结果")
+                        if (ui.results.isEmpty() && !ui.canAddByCode) {
+                            EmptyRow(ui.emptyHint)
+                        }
+                        ui.results.forEach { stock ->
+                            ResultRow(
+                                stock = stock,
+                                disabled = ui.full || ui.draft.any { it.key == stock.key },
+                                onClick = {
+                                    onAdd(stock)
+                                    focus.requestFocus()
+                                },
+                            )
+                        }
+                        if (ui.canAddByCode) {
+                            AddByCodeRow(
+                                query = query,
+                                disabled = ui.full,
+                                onClick = {
+                                    onAddByCode()
+                                    focus.requestFocus()
+                                },
+                            )
+                        }
+                        Spacer(Modifier.size(10.dp))
                     }
-                    ui.results.forEach { stock ->
-                        ResultRow(
-                            stock = stock,
-                            disabled = ui.full || ui.draft.any { it.key == stock.key },
-                            onClick = {
-                                onAdd(stock)
-                                focus.requestFocus()
-                            },
-                        )
-                    }
-                    if (ui.canAddByCode) {
-                        AddByCodeRow(
-                            query = query,
-                            disabled = ui.full,
-                            onClick = {
-                                onAddByCode()
-                                focus.requestFocus()
-                            },
-                        )
-                    }
-                    Spacer(Modifier.size(10.dp))
-                }
 
-                // 数量已在标题旁的配额胶囊里，这里不再重复「3/30」
-                SectionLabel("当前订阅")
-                ui.draft.forEach { stock ->
-                    CurrentRow(stock = stock, onRemove = { onRemove(stock) })
+                    // 数量已在标题旁的配额胶囊里，这里不再重复「3/30」
+                    SectionLabel("当前订阅")
+                    ui.draft.forEachIndexed { index, stock ->
+                        // key(stock.key)：换位时把「行节点 + 进行中的拖拽手势」一起随票移动。
+                        // 没有 key 的话重组按位置复用节点，pointerInput(stock.key) 会重启、
+                        // 把正在拖的手势掐断——只能换一次位就掉手。
+                        key(stock.key) {
+                            CurrentRow(
+                                stock = stock,
+                                index = index,
+                                lastIndex = ui.draft.lastIndex,
+                                isDragging = reorder.draggingKey == stock.key,
+                                reorder = reorder,
+                                latestDraft = { latestDraft },
+                                onRemove = { onRemove(stock) },
+                                onMove = onMove,
+                            )
+                        }
+                    }
+                    Text(
+                        text = when {
+                            ui.full -> "已达免费档上限，删除一只后才能添加新的。"
+                            ui.draft.size > 1 ->
+                                "拖动行首手柄可调整顺序；改动在点「完成」后生效，并自动重新订阅。"
+                            else -> "改动会在点「完成」后生效，并自动重新订阅。"
+                        },
+                        color = GlassPalette.inkSoft,
+                        fontSize = 10.5.sp,
+                        lineHeight = 15.75.sp,
+                        modifier = Modifier.padding(start = 2.dp, top = 6.dp, end = 2.dp),
+                    )
                 }
-                Text(
-                    text = if (ui.full) {
-                        "已达免费档上限，删除一只后才能添加新的。"
-                    } else {
-                        "改动会在点「完成」后生效，并自动重新订阅。"
-                    },
-                    color = GlassPalette.inkSoft,
-                    fontSize = 10.5.sp,
-                    lineHeight = 15.75.sp,
-                    modifier = Modifier.padding(start = 2.dp, top = 6.dp, end = 2.dp),
-                )
             }
         }
     }
@@ -396,6 +475,7 @@ private fun EmptyRow(text: String) {
 @Composable
 private fun RowShell(
     modifier: Modifier = Modifier,
+    dragged: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
@@ -405,8 +485,14 @@ private fun RowShell(
             .padding(bottom = 6.dp)
             // 44dp 是最小可点高度：行里放 44 的删除按钮，触控区不再靠「精确点击」
             .heightIn(min = 44.dp)
-            .background(Color(0x4DFFFFFF), shape)
-            .border(1.dp, GlassPalette.strokeSoft, shape)
+            // 拖动中：抬亮底色 + 主色描边 + 投影，和静止行区分开（不改尺寸，避免让位时抖）
+            .then(if (dragged) Modifier.shadow(8.dp, shape, clip = false) else Modifier)
+            .background(if (dragged) Color(0x99FFFFFF) else Color(0x4DFFFFFF), shape)
+            .border(
+                1.dp,
+                if (dragged) GlassPalette.action.copy(alpha = 0.55f) else GlassPalette.strokeSoft,
+                shape,
+            )
             // 竖向 7dp（原 9dp）：删除按钮从 44 涨到 48 后靠它把行高钉回 62，
             // 视觉一像素没动，命中区却达标（W12 触控审计）。
             .padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
@@ -500,8 +586,45 @@ private fun AddByCodeRow(query: String, disabled: Boolean, onClick: () -> Unit) 
 }
 
 @Composable
-private fun CurrentRow(stock: StockConfig, onRemove: () -> Unit) {
-    RowShell {
+private fun CurrentRow(
+    stock: StockConfig,
+    index: Int,
+    lastIndex: Int,
+    isDragging: Boolean,
+    reorder: WatchlistReorderState,
+    latestDraft: () -> List<StockConfig>,
+    onRemove: () -> Unit,
+    onMove: (Int, Int) -> Unit,
+) {
+    RowShell(
+        modifier = Modifier
+            .zIndex(if (isDragging) 1f else 0f)
+            // 槽位测量必须在 offset 之前（量的是槽位，不是被拖位移后的位置）
+            .onGloballyPositioned { coords ->
+                reorder.recordSlot(
+                    key = stock.key,
+                    topPx = coords.positionInParent().y,
+                    heightPx = coords.size.height.toFloat(),
+                )
+            }
+            .then(
+                if (isDragging) {
+                    Modifier.offset { IntOffset(0, reorder.dragOffset.roundToInt()) }
+                } else {
+                    Modifier
+                },
+            ),
+        dragged = isDragging,
+    ) {
+        ReorderHandle(
+            name = stock.name,
+            canMoveUp = index > 0,
+            canMoveDown = index < lastIndex,
+            onMoveUp = { onMove(index, index - 1) },
+            onMoveDown = { onMove(index, index + 1) },
+            modifier = Modifier.reorderDragHandle(stock.key, reorder, latestDraft),
+        )
+        Spacer(Modifier.width(4.dp))
         StockLabel(stock, Modifier.weight(1f))
         Spacer(Modifier.width(8.dp))
         MarketTag(stock.region)

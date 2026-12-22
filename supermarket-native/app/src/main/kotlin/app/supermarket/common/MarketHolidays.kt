@@ -1,5 +1,9 @@
 package app.supermarket.common
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.number
 
@@ -33,6 +37,17 @@ import kotlinx.datetime.number
  *
  * 维护：加完新一年的数据，**必须**同步改 [lastCoveredYear]。有一条测试会在
  * 过期后变红——那是提醒，不是误报。
+ *
+ * ## 自动更新（2026-12-22 起，F7）
+ *
+ * 内置表（2026–2027）仍是**已核验基线与离线兜底**，永远不被动态数据覆盖；
+ * 超出的年份（`year > lastCoveredYear`）由 `HolidayRepository` 在启动/回前台时
+ * 非阻塞拉取（A 股 Timor / 港股 Nager / 美股 NYSE 规则），校验合格后经
+ * [installOverlay] 以 [HolidayOverlay] **不可变快照 + @Volatile 原子替换**装进
+ * [overlay]；查询（[isClosedOn] / [isHalfDayOn]）先查内置表再查 overlay，读侧无锁。
+ * 每次替换会递增 [revision]（[StateFlow]），UI 的时段角标与引擎的休市定时器据此
+ * 立刻重判；[coversYear] 把内置覆盖与 overlay 覆盖合起来算「这一年是否已知」。
+ * 数据校验（周末 / 非法日期 / 升降序去重 / 数量区间 / 半日与全天不重叠）见 [HolidayRules]。
  */
 object MarketHolidays {
 
@@ -166,10 +181,49 @@ object MarketHolidays {
     /**
      * 表覆盖到的最后一年。
      *
-     * 加完新一年的数据必须同步改这里：[MarketHolidaysTest] 有一条「日历还没
-     * 过期」的断言，跨年即红，免得这处静默退回「节假日显示交易中」。
+     * 加完新一年的数据必须同步改这里：[MarketHolidaysTest] 有一条「日历覆盖缺口」
+     * 的断言 —— 内置表只写到这里，再往后的年份必须由动态 overlay 兜住
+     * （[coversYear] / [HolidayRepository]），否则会静默退回「节假日显示交易中」。
      */
     const val lastCoveredYear: Int = 2027
+
+    // ── 动态 overlay（内置表之外的年份）──────────────────────
+
+    /** 当前动态覆盖表的不可变快照；只由 [installOverlay] / [resetOverlay] 原子替换。 */
+    @Volatile
+    private var dynamicOverlay: HolidayOverlay = HolidayOverlay.EMPTY
+
+    private val _revision = MutableStateFlow(0)
+
+    /**
+     * overlay 版本号：每次真正替换（或复位）[overlay] 就 +1。
+     *
+     * 用途：UI 的 `rememberSession` / `rememberSessionsByRegion` 订阅它，overlay 一变
+     * 立刻重判时段角标；引擎由仓库回调 [app.supermarket.feed.PollingEngine.reschedule]
+     * 重算休市定时器。数值本身没有含义，只当单调计数器用。
+     */
+    val revision: StateFlow<Int> = _revision.asStateFlow()
+
+    /** 当前动态覆盖表（不可变；读一次引用即可，无需加锁）。 */
+    val overlay: HolidayOverlay get() = dynamicOverlay
+
+    /**
+     * 原子安装一份新的 overlay。与当前值相等时不替换、不递增版本、返回 false。
+     *
+     * @return 是否真的替换了
+     */
+    fun installOverlay(next: HolidayOverlay): Boolean {
+        if (next == dynamicOverlay) return false
+        dynamicOverlay = next
+        _revision.update { it + 1 }
+        return true
+    }
+
+    /** 清空 overlay（测试隔离用；也让「退回内置表」成为显式动作）。 */
+    fun resetOverlay() {
+        dynamicOverlay = HolidayOverlay.EMPTY
+        _revision.update { it + 1 }
+    }
 
     /** 日期 → 表键（`20260217`）。只看年月日。 */
     fun keyOf(date: LocalDate): Int =
@@ -179,14 +233,29 @@ object MarketHolidays {
     fun dateOf(key: Int): LocalDate =
         LocalDate(key / 10000, key % 10000 / 100, key % 100)
 
-    /** [date] 在 [market] 市场是否全天休市。SH/SZ 共用一张 A 股表。 */
-    fun isClosedOn(date: LocalDate, market: Market): Boolean =
-        keyOf(date) in byMarket.getValue(market)
+    /**
+     * [date] 在 [market] 市场是否全天休市。SH/SZ 共用一张 A 股表。
+     * 先查内置基线（2026–2027），再查动态 overlay（2028+，键在构造时已按年份隔离）。
+     */
+    fun isClosedOn(date: LocalDate, market: Market): Boolean {
+        val key = keyOf(date)
+        if (key in byMarket.getValue(market)) return true
+        return dynamicOverlay.isClosedOn(key, market)
+    }
 
-    /** [date] 在 [market] 市场是否半日市（只有早市）。 */
-    fun isHalfDayOn(date: LocalDate, market: Market): Boolean =
-        halfDays[market]?.contains(keyOf(date)) == true
+    /** [date] 在 [market] 市场是否半日市（只有早市）。内置表优先，其次动态 overlay。 */
+    fun isHalfDayOn(date: LocalDate, market: Market): Boolean {
+        val key = keyOf(date)
+        if (halfDays[market]?.contains(key) == true) return true
+        return dynamicOverlay.isHalfDayOn(key, market)
+    }
 
-    /** 表是否覆盖到 [year] 年（跨年红线的单点实现）。 */
-    fun coversYear(year: Int): Boolean = year <= lastCoveredYear
+    /** **内置基线**是否覆盖到 [year] 年（与自动更新无关的确定性口径）。 */
+    fun builtInCoversYear(year: Int): Boolean = year <= lastCoveredYear
+
+    /**
+     * 这一天历是否「已知」覆盖到 [year] 年：内置基线覆盖，或动态 overlay 里
+     * SH / HK / US 三个市场当年都有全天数据。为 false 时，未知日期按交易日降级。
+     */
+    fun coversYear(year: Int): Boolean = year <= lastCoveredYear || dynamicOverlay.coversYear(year)
 }

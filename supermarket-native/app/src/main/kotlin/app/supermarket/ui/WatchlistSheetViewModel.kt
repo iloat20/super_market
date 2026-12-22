@@ -187,6 +187,17 @@ class WatchlistSheetViewModel @Inject constructor(
         }
     }
 
+    /**
+     * 拖动排序：只改草稿顺序，不碰存档（与其他编辑一样点「完成」才落盘）。
+     * [from] / [to] 是当前草稿下标；越界或原地不动直接忽略。
+     */
+    fun move(from: Int, to: Int) {
+        val draft = _state.value.draft
+        val moved = WatchlistSheetLogic.move(draft, from, to)
+        if (moved === draft) return
+        _state.update { it.copy(draft = moved, hint = null) }
+    }
+
     /** 落盘。成功才关弹层；失败留在原地并把原因写进提示（改动只在本次有效）。 */
     fun commit(onSaved: () -> Unit) {
         if (_state.value.submitting) return

@@ -1,9 +1,11 @@
 package app.supermarket.source
 
+import app.supermarket.common.BEIJING_ZONE
 import app.supermarket.model.Quote
 import app.supermarket.model.TradingStatus
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.toInstant
 import org.junit.Assert.assertEquals
-import java.util.GregorianCalendar
 
 /**
  * 表驱动测试的共用支撑：期望行模型 + 断言 + 报文字节构造。
@@ -51,13 +53,14 @@ fun assertQuotes(expected: List<ExpectedQuote>, actual: List<Quote>) {
 }
 
 /**
- * 挂钟 → epoch 毫秒（测试期望值用；与解析器同一套系统默认时区语义，
- * 对应 Dart `DateTime(y, mo, d, h, mi, s)` 的本地挂钟解释）。
+ * 挂钟字段（**北京时域**）→ epoch 毫秒（测试期望值用；与解析器同一时域）。
+ *
+ * 不再用 `GregorianCalendar` 读设备默认时区：`BeijingClock` 约定所有行情时间戳
+ * 都是「北京挂钟折算的瞬间」，期望值跟着设备时区走的话，CI/开发机不在东八区
+ * 就会整表漂 8 小时（2026-12-22 修正）。
  */
 fun wireMillis(y: Int, mo: Int, d: Int, h: Int, mi: Int, s: Int): Long =
-    GregorianCalendar(y, mo - 1, d, h, mi, s)
-        .apply { set(GregorianCalendar.MILLISECOND, 0) }
-        .timeInMillis
+    LocalDateTime(y, mo, d, h, mi, s).toInstant(BEIJING_ZONE).toEpochMilliseconds()
 
 /**
  * 报文字节：新浪/腾讯是 GBK——把（含中文的）fixture 串按 GBK 编成字节，

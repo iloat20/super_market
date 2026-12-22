@@ -6,6 +6,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.unit.Density
+import app.supermarket.common.MarketSession
 import app.supermarket.model.Quote
 import app.supermarket.model.StockConfig
 import org.junit.Rule
@@ -34,11 +35,17 @@ class QuoteTileStaleTest {
     private val minute = 60_000L
     private val stock = StockConfig("600519", "贵州茅台", "SH")
 
-    private fun render(quote: Quote) {
+    private fun render(quote: Quote, session: MarketSession = MarketSession.Trading) {
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(2f, fontScale = 1f)) {
                 SupermarketTheme {
-                    QuoteTile(stock = stock, quote = quote, onClick = {}, now = { now })
+                    QuoteTile(
+                        stock = stock,
+                        quote = quote,
+                        onClick = {},
+                        now = { now },
+                        session = session,
+                    )
                 }
             }
         }
@@ -84,6 +91,34 @@ class QuoteTileStaleTest {
         println("semantics(no-data): $text")
         org.junit.Assert.assertTrue("占位不该贴快照标签：$text", !text.contains("收盘快照"))
         org.junit.Assert.assertTrue("占位应播「等待行情」：$text", text.contains("等待行情"))
+    }
+
+    @Test
+    fun preOpenFlatQuoteIsAnnouncedAsClose() {
+        // 09:13 的真机：源把昨收当现价、涨跌填 0。念「最新价 0.00%」是假话，
+        // 只能是「收盘价 …，等待开盘」（W38）
+        render(
+            Quote(code = "600519", price = 1688.88, change = 0.0, changePercent = 0.0),
+            session = MarketSession.PreOpen,
+        )
+        val text = semanticsOf()
+        println("semantics(pre-open): $text")
+        org.junit.Assert.assertTrue("盘前只能说收盘价：$text", text.contains("收盘价"))
+        org.junit.Assert.assertTrue("并说明在等开盘：$text", text.contains("等待开盘"))
+        org.junit.Assert.assertTrue("不能说最新价：$text", !text.contains("最新价"))
+    }
+
+    @Test
+    fun tradingFlatQuoteIsStillAnnouncedAsLatest() {
+        // 盘中真平盘照旧念最新价（不要因为 W38 把正常的 0.00% 也改掉）
+        render(
+            Quote(code = "600519", price = 1688.88, change = 0.0, changePercent = 0.0),
+            session = MarketSession.Trading,
+        )
+        val text = semanticsOf()
+        println("semantics(trading-flat): $text")
+        org.junit.Assert.assertTrue("盘中平盘仍是最新价：$text", text.contains("最新价"))
+        org.junit.Assert.assertTrue("方向是持平：$text", text.contains("持平"))
     }
 }
 

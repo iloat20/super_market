@@ -63,6 +63,7 @@ import kotlinx.datetime.toLocalDateTime
  * 不会再说「交易中」。周末优先于节假日（周末本来就不开市，也不需要查表）；
  * 半日市只改收盘时刻，不改时段形状。
  */
+@androidx.compose.runtime.Stable
 sealed interface MarketSession {
 
     /** 展示文案（周末与节假日共用「休市」）。 */

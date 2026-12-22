@@ -42,14 +42,30 @@ sealed interface FeedStatus {
 }
 
 /**
- * 该不该把 [FeedStatus.lastError] 显示成红色提示条（W26）。
+ * 该不该把 [FeedStatus.lastError] 显示成红色提示条（W26 / W37）。
  *
- * **集合竞价（09:15–09:30）一律不显示**：那段时间数据源常常还没给出参考价，
- * 引擎会把「本轮没返回行情」判成缺口，可它不是故障 —— 是还没成交。
- * 价格本来就是静止的，此时弹一条「错误」只会让人以为行情坏了。
+ * **覆盖缺口只在「连续竞价」显示**：盘前、集合竞价、午休、收盘后、周末与节假日，
+ * 数据源本来就不给新价，引擎把「本轮没返回行情」判成缺口是**事实**，但不是故障 ——
+ * 那段时间价格本来就该静止。09:13 弹出的「3 只标的没返回行情，它们会停在旧价」
+ * 就是这条规则没盖住盘前（W37 缺陷）。
  *
  * 判断留在状态机（[FeedStatus] 仍是事实），显示只由时段决定：
- * 同一个 `Connected("本轮有 1 只标的没返回行情")`，竞价时段藏起来，开盘后照常显示。
+ * 同一个 `Connected(缺口)`，盘中照常显示，其余时段一律压掉。
+ *
+ * 硬错误（[FeedStatus.Error]：源全不通 / 配置错）例外——它跟「有没有新价」无关，
+ * 只在集合竞价这个最怕开盘前红条的窗口里压掉。
  */
-fun FeedStatus.visibleError(session: MarketSession): String? =
-    lastError?.takeIf { !session.isCallAuction }
+fun FeedStatus.visibleError(session: MarketSession): String? = when (this) {
+    // 缺口 = 本轮某几只没更新。只有「该更新」的时段才值得说。
+    is FeedStatus.Connected -> coverageGap?.takeIf { session.expectsQuotes }
+    else -> lastError?.takeIf { !session.isCallAuction }
+}
+
+/**
+ * 这个时段该不该有新报价进来。
+ *
+ * 只有连续竞价算：集合竞价还在撮合（09:25 才出开盘价），盘前连撮合都没开始，
+ * 午休 / 收盘后 / 休市更是整天没有新帧。它们都不是「行情坏了」。
+ */
+val MarketSession.expectsQuotes: Boolean
+    get() = this is MarketSession.Trading

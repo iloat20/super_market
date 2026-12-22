@@ -7,6 +7,7 @@ import app.supermarket.model.Quote
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.toInstant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Test
 
@@ -142,5 +143,29 @@ class QuoteDetailPatchTest {
         val points = listOf(point("09:31", 100.0), point("09:32", 101.0))
         assertSame(points, patchLatestPrice(points, quote(price = 0.0)))
         assertSame(points, patchLatestPrice(points, quote(at = null)))
+    }
+
+    // ── 引用稳定（2026-12-22 性能：等值帧不许触发下游重组/重绘）──────────
+
+    @Test
+    fun `只有成交额与涨跌字段变化的帧，日线补丁原样返回同一列表`() {
+        val first = patchTodayBar(listOf(bar("2026-12-11")), quote())
+        val same = patchTodayBar(first, quote().copy(turnover = 9.9e9, changePercent = 6.66))
+        assertSame("图表不进的字段变化不该重建列表", first, same)
+    }
+
+    @Test
+    fun `价格或量变化的帧，日线补丁返回新列表`() {
+        val first = patchTodayBar(listOf(bar("2026-12-11")), quote())
+        val moved = patchTodayBar(first, quote(price = 1705.0))
+        assertNotSame(first, moved)
+        assertEquals(1705.0, moved.last().close, 1e-9)
+    }
+
+    @Test
+    fun `分时尾价未变时原样返回同一列表`() {
+        val points = listOf(point("09:31", 100.0), point("09:32", 105.0))
+        assertSame(points, patchLatestPrice(points, quote(price = 105.0)))
+        assertNotSame(points, patchLatestPrice(points, quote(price = 106.0)))
     }
 }

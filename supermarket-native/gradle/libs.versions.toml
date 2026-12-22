@@ -2,7 +2,7 @@
 # —— 工具链（2026-12-10 最新稳定）——
 agp = "9.5.3"
 kotlin = "2.5.0"
-ksp = "2.3.15"
+ksp = "2.3.16"
 gradle = "9.9.4"
 
 # —— Android / Compose ——
@@ -13,9 +13,9 @@ minSdk = "24"
 composeBom = "2026.12.00"
 # material3 单独钉：BOM 2026.12.00 还停在 1.4.0，而 1.5.0 才有 rememberBottomSheetState（替代已弃用的 rememberModalBottomSheetState）
 material3 = "1.5.0"
-activityCompose = "1.13.0"
+activityCompose = "1.13.1"
 lifecycle = "2.11.1"
-coreKtx = "1.19.1"
+coreKtx = "1.20.0"
 # minSdk 24 + java.time/nio.file：R8 之外还要 core library desugaring，否则 Android 7.x 一调就崩
 desugarJdkLibs = "2.1.5"
 
@@ -31,7 +31,7 @@ hiltNavigationCompose = "1.4.0"
 # —— 液态玻璃（W23）——
 # haze 2.x 的 glass 扩展自带折射 + 边缘二次折射，2.2.0 才有 rimHighlight/edgeOutline/
 # hovered/pressed 四个通道（本工程的归零清单依赖它们）。与 compose 1.13 兼容。
-haze = "2.2.0"
+haze = "2.3.0"
 
 # —— 测试 ——
 junit = "4.13.2"
@@ -39,8 +39,7 @@ robolectric = "4.18.1"
 turbine = "1.2.1"
 coroutinesTest = "1.11.0"
 mockwebserver = "5.5.1"
-roborazzi = "1.81.0"
-composeUiTest = "1.13.1"
+roborazzi = "1.82.0"
 
 [libraries]
 # Compose（BOM 统一版本）

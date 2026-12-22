@@ -55,11 +55,12 @@ class KlineChartRenderTest {
         )
     }
 
-    /** 240 个分时点（9:30–15:00），价格与均价各一条线。 */
+    /** 240 个分时点，按真实交易时段 09:30–11:30 + 13:00–15:00（午休不产点）。 */
     private val points: List<IntradayPoint> = (0 until 240).map { i ->
+        val minutes = if (i < 121) 9 * 60 + 30 + i else 13 * 60 + (i - 121)
         val price = 39.2 + sin(i / 20.0) * 0.45 + i * 0.0015
         IntradayPoint(
-            time = "%02d:%02d".format(9 + (30 + i) / 60, (30 + i) % 60),
+            time = "%02d:%02d".format(minutes / 60, minutes % 60),
             price = price,
             volume = 150_000.0 + (i % 11) * 40_000.0,
             avgPrice = price - 0.03 + sin(i / 35.0) * 0.02,
@@ -76,7 +77,7 @@ class KlineChartRenderTest {
                     points = emptyList(),
                     mode = ChartMode.DAILY,
                     previousClose = 39.2,
-                    modifier = Modifier.fillMaxWidth().height(182.dp),
+                    modifier = Modifier.fillMaxWidth().height(KlineChartHeight),
                 )
             }
         }
@@ -94,12 +95,55 @@ class KlineChartRenderTest {
                     points = points,
                     mode = ChartMode.INTRADAY,
                     previousClose = 39.2,
-                    modifier = Modifier.fillMaxWidth().height(182.dp),
+                    modifier = Modifier.fillMaxWidth().height(KlineChartHeight),
                 )
             }
         }
         rule.waitForIdle()
         capture("w20-02-intraday")
+    }
+
+    /** 十字光标（W40）：长按中的读数胶囊 + 十字线，人工看 + 回归都靠这张。 */
+    @Test
+    fun renderIntradayCursor() {
+        rule.setContent {
+            Column(Modifier.background(androidx.compose.ui.graphics.Color(0xFFF0EEE9))) {
+                Text("分时 · 光标", modifier = Modifier.padding(8.dp))
+                KlineChart(
+                    bars = emptyList(),
+                    points = points,
+                    mode = ChartMode.INTRADAY,
+                    previousClose = 39.2,
+                    modifier = Modifier.fillMaxWidth().height(KlineChartHeight),
+                    cursorPreview = 150,
+                )
+            }
+        }
+        rule.waitForIdle()
+        capture("w20-03-cursor")
+    }
+
+    /**
+     * §47：开盘不到半小时（09:30–09:57，28 个点）时分时图应只占横轴左端约 11%，
+     * 其余留白等时间走到；横轴标签固定是 09:30 / 11:30 / 15:00。
+     */
+    @Test
+    fun renderIntradayMorningOnly() {
+        val early = points.filter { (minuteOfDay(it.time) ?: 0) <= 9 * 60 + 57 }
+        rule.setContent {
+            Column(Modifier.background(androidx.compose.ui.graphics.Color(0xFFF0EEE9))) {
+                Text("分时 · 09:57", modifier = Modifier.padding(8.dp))
+                KlineChart(
+                    bars = emptyList(),
+                    points = early,
+                    mode = ChartMode.INTRADAY,
+                    previousClose = 39.2,
+                    modifier = Modifier.fillMaxWidth().height(KlineChartHeight),
+                )
+            }
+        }
+        rule.waitForIdle()
+        capture("w20-04-morning")
     }
 
     private fun capture(name: String) {

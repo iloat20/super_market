@@ -74,15 +74,16 @@ class ContrastTest {
     }
 
     /**
-     * 页头时段角标的两颗状态色（Flutter 原值，未改）。
+     * 页头时段角标的两颗状态色。
      *
-     * 文字 `#2C4A7C` 按正文 4.5 判；圆点 `#1D6BF3` / `#8A94A6` 是 5dp 图形，
-     * 按 WCAG 非文字对比 3:1 判——旧蓝当文字不合规，当圆点合规，这两件事不能混。
+     * §50 起交易时段（`live`）文字与圆点都用 [GlassPalette.up]（#C62828）：
+     * 文字按正文 4.5 判；圆点 5dp 图形按 WCAG 非文字 3:1 判。
+     * 休市圆点 #8A94A6 照抄 Flutter（见下）。
      */
     @Test
     fun sessionBadgeColorsMeetTheirOwnThresholds() {
-        val liveText = contrast(Color(0xFF2C4A7C), GlassPalette.background)
-        val dotLive = contrast(Color(0xFF1D6BF3), GlassPalette.background)
+        val liveText = contrast(GlassPalette.up, GlassPalette.background)
+        val dotLive = contrast(GlassPalette.up, GlassPalette.background)
         val dotRest = contrast(Color(0xFF8A94A6), GlassPalette.background)
         println("contrast badge(live text) = %.2f:1, dot(live) = %.2f:1, dot(rest) = %.2f:1".format(liveText, dotLive, dotRest))
         assertTrue("交易中文字色只有 %.2f:1".format(liveText), liveText >= 4.5)

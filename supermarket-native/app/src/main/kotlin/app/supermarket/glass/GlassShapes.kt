@@ -7,7 +7,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -100,13 +99,6 @@ object GlassSquircle {
         val d = insetPx
         val rect = Rect(d, d, size.width - d, size.height - d)
         return path(rect, (radiusPx - d).coerceAtLeast(1f), exponent)
-    }
-
-    /** 环形带：外轮廓减内轮廓（用于把「斜面」一次填成渐变带，而不是叠很多道描边）。 */
-    fun ring(size: Size, radiusPx: Float, insetPx: Float): Path {
-        val outer = path(Rect(Offset.Zero, size), radiusPx)
-        val inner = insetPath(size, radiusPx, insetPx)
-        return Path.combine(PathOperation.Difference, outer, inner)
     }
 }
 

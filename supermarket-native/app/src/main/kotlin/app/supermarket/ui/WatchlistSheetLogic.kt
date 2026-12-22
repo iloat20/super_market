@@ -109,6 +109,22 @@ object WatchlistSheetLogic {
         }
 
     /**
+     * 拖动排序：把下标 [from] 的那只挪到最终下标 [to]（挪完后它就在 [to] 上）。
+     *
+     * 越界 / 原地 / 空列表都原样返回**同一个列表实例**（VM 用引用判等跳过无效更新，
+     * 拖动时每帧都会调用）。只改草稿顺序——存档顺序就是列表展示顺序，点「完成」才落盘。
+     */
+    fun move(stocks: List<StockConfig>, from: Int, to: Int): List<StockConfig> {
+        if (from !in stocks.indices) return stocks
+        val dest = to.coerceIn(0, stocks.lastIndex)
+        if (dest == from) return stocks
+        val next = stocks.toMutableList()
+        val moved = next.removeAt(from)
+        next.add(dest, moved)
+        return next
+    }
+
+    /**
      * 直接输代码时按前缀推市场。识别不了返回 null（北交所 / B 股 / 美股字母代码
      * 都不支持手输——美股必须带交易所，只能走搜索）。
      */

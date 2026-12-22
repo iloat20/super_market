@@ -80,6 +80,8 @@ class KlineLoader(
 
         val errors = mutableListOf<String>()
         for (source in chain) {
+            // 能力过滤先于 URI 构造：不支持的源**不发请求**（接口契约，见 KlineSource.supports）
+            if (!source.supports(stock)) { errors += "${source.id}: 不支持该市场"; continue }
             val uri = runCatching { source.intradayUri(stock) }.getOrElse {
                 errors += "${source.id}: 参数异常"; continue
             }
@@ -150,6 +152,8 @@ class KlineLoader(
     ): KlineResult<Kline> {
         val errors = mutableListOf<String>()
         for (source in chain) {
+            // 能力过滤先于 URI 构造：不支持的源**不发请求**（接口契约，见 KlineSource.supports）
+            if (!source.supports(stock)) { errors += "${source.id}: 不支持该市场"; continue }
             // W20：URI 构造 / 解析也必须受控。真机崩溃就是从这里漏出去的 ——
             // 网络请求在 IO 线程，但 parseDaily 回到主线程跑，解析一抛就是闪退。
             val uri = runCatching { source.dailyUri(stock, n) }.getOrElse {

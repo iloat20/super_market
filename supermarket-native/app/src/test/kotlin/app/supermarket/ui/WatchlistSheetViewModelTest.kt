@@ -162,6 +162,41 @@ class WatchlistSheetViewModelTest {
         assertNotNull(vm.state.value.hint)
     }
 
+    @Test
+    fun `move reorders the draft and only commit persists the new order`() = runTest(dispatcher) {
+        val store = MemoryKeyValueStore()
+        val repo = WatchlistRepository(store)
+        val vm = buildVm(repo)
+        vm.start(listOf(MOUTAI, PUFA))
+
+        vm.move(0, 1)
+        assertEquals(listOf(PUFA.key, MOUTAI.key), vm.state.value.draft.map { it.key })
+        assertTrue(repo.stocks.value.isEmpty()) // 草稿顺序还没落盘
+
+        var saved = false
+        vm.commit { saved = true }
+        runCurrent()
+        assertTrue(saved)
+        assertEquals(listOf(PUFA.key, MOUTAI.key), repo.stocks.value.map { it.key })
+        assertEquals(
+            listOf(PUFA.key, MOUTAI.key),
+            WatchlistRepository(store).load().map { it.key },
+        )
+    }
+
+    @Test
+    fun `out-of-range move leaves the draft untouched`() = runTest(dispatcher) {
+        val vm = buildVm()
+        vm.start(listOf(MOUTAI, PUFA))
+        val before = vm.state.value.draft
+
+        vm.move(0, 0)
+        vm.move(-1, 1)
+        vm.move(5, 0)
+
+        assertEquals(before, vm.state.value.draft)
+    }
+
     private class FakeSuggest : SymbolSearch {
         override val id: String get() = "fake"
         override val displayName: String get() = "fake"

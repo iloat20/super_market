@@ -1,0 +1,84 @@
+# App 自带的 Baseline Profile 规则（2026-12-22 · A 审查 F5 落地）
+#
+# 背景：此前仓库没有 app/src/main/baseline-prof.txt，release APK 里的
+#   assets/dexopt/baseline.prof 全部来自 AndroidX 依赖合并 —— 703,600 B 合并
+#   profile 里 app/supermarket 规则 0 条，App 自身首帧类走解释执行。
+#
+# 范围：只列**冷启动路径**上确定存在的类（Application / Activity / 首屏 ViewModel
+#   与组合 / 首轮轮询与解析 / 玻璃主题 / 存储），保守子集；不写 Compose 编译器
+#   生成的 lambda 名（随编译器版本变，写了也匹配不到）。
+# 格式：`HSPL<class>;`（H=hot · S=startup · P=post-startup），等价 BUILD_STARTUP。
+# 验证：`assembleRelease` 后看
+#   app/build/intermediates/combined_art_profile/release/compileReleaseArtProfile/baseline-prof.txt
+#   里是否出现 app/supermarket 规则（R8 已重写），以及 APK 内 baseline.prof 体积变化。
+# 注意：本机无真机/模拟器，无法跑 macrobenchmark 量冷启动毫秒数；收益需真机复核。
+
+# ── 入口 ────────────────────────────────────────────────
+Lapp/supermarket/SupermarketApp;
+Lapp/supermarket/MainActivity;
+HSPLapp/supermarket/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLapp/supermarket/SupermarketApp;->onCreate()V
+Lapp/supermarket/di/AppModule;
+
+# ── 首屏组合与列表 ──────────────────────────────────────
+Lapp/supermarket/ui/QuoteListViewModel;
+Lapp/supermarket/ui/QuoteListPageKt;
+Lapp/supermarket/ui/QuoteListHeaderKt;
+Lapp/supermarket/ui/QuoteTileKt;
+Lapp/supermarket/ui/QuoteDetailSheetKt;
+Lapp/supermarket/ui/QuoteDetailLogicKt;
+Lapp/supermarket/ui/KlineChartKt;
+Lapp/supermarket/ui/ThemeKt;
+Lapp/supermarket/ui/TaijiMarkKt;
+Lapp/supermarket/ui/ShrinkToFitTextKt;
+Lapp/supermarket/ui/FreshnessTickerKt;
+Lapp/supermarket/ui/FormatKt;
+Lapp/supermarket/ui/ErrorHintKt;
+Lapp/supermarket/ui/GlassSheetHostKt;
+Lapp/supermarket/ui/SheetChromeKt;
+Lapp/supermarket/ui/WatchlistSheetKt;
+Lapp/supermarket/ui/WatchlistSheetViewModel;
+
+# ── 玻璃 / 主题（首帧就要画）────────────────────────────
+Lapp/supermarket/glass/GlassSurface;
+Lapp/supermarket/glass/GlassSurfaceKt;
+Lapp/supermarket/glass/GlassRimKt;
+Lapp/supermarket/glass/GlassPalette;
+Lapp/supermarket/glass/GlassShapes;
+Lapp/supermarket/glass/GlassShapesKt;
+Lapp/supermarket/glass/HazeGlassKt;
+Lapp/supermarket/glass/AuroraBackgroundKt;
+Lapp/supermarket/ui/SupermarketThemeKt;
+
+# ── 轮询 / 解析 / 存储（首轮 3s tick 之前）───────────────
+Lapp/supermarket/feed/PollingEngine;
+Lapp/supermarket/feed/FeedStateKt;
+Lapp/supermarket/feed/PollCadence;
+Lapp/supermarket/feed/SessionAwareCadence;
+Lapp/supermarket/store/WatchlistRepository;
+Lapp/supermarket/store/SymbolDirectory;
+Lapp/supermarket/store/KlineLoader;
+Lapp/supermarket/store/KlineSources;
+Lapp/supermarket/store/JsonFileStore;
+Lapp/supermarket/store/MemoryKeyValueStore;
+Lapp/supermarket/store/StockKeyKt;
+Lapp/supermarket/source/SinaSource;
+Lapp/supermarket/source/TencentSource;
+Lapp/supermarket/source/EastmoneyUsSource;
+Lapp/supermarket/source/SinaCatalog;
+Lapp/supermarket/source/Sources;
+Lapp/supermarket/source/SymbolSearch;
+Lapp/supermarket/core/SinaNative;
+Lapp/supermarket/core/TencentNative;
+Lapp/supermarket/core/StoreNative;
+Lapp/supermarket/net/OkHttpGet;
+Lapp/supermarket/net/HttpClientKt;
+Lapp/supermarket/model/Quote;
+Lapp/supermarket/model/StockConfig;
+Lapp/supermarket/model/QuoteArbiter;
+Lapp/supermarket/common/MarketSession;
+Lapp/supermarket/common/MarketSessionKt;
+Lapp/supermarket/common/BeijingClockKt;
+Lapp/supermarket/common/QuoteFreshnessKt;
+Lapp/supermarket/common/TradingDayKt;
+Lapp/supermarket/common/MarketHolidaysKt;

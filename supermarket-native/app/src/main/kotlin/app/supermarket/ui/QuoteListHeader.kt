@@ -35,7 +35,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.supermarket.common.BeijingClock
+import app.supermarket.common.MarketHolidays
 import app.supermarket.common.MarketSession
 import app.supermarket.common.SystemBeijingClock
 import app.supermarket.glass.GlassPalette
@@ -81,7 +83,9 @@ fun QuoteListHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 14.dp, top = 8.dp, end = 10.dp, bottom = 10.dp),
+            // end 必须等于列表卡片的外边距（QuoteListPage 的 contentPadding）：
+            // 原来 10dp，时段角标比卡片右边多探出 6dp，看着像没对齐
+            .padding(start = 14.dp, top = 8.dp, end = QuoteListGutter, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 视觉 36dp，外面垫 6dp 把触控区撑到 48dp（与 Flutter 一致）
@@ -183,10 +187,10 @@ private fun ClockAndBadge(
 /**
  * 交易时段角标：小圆点 + 文案。
  *
- * 用蓝色而不是红/绿：红绿在这个 App 里专指涨跌，混用作「系统状态」会被误读。
- * 颜色逐条照抄 Flutter（`#1D6BF3` 圆点 / `#2C4A7C` 文字 / 休市用 inkSoft）。
- * 圆点仅 5dp 图形，按 WCAG 图形 3:1 判定（实测 4.07:1 过关）；文字色对比度见
- * `ContrastTest` 的补充断言。
+ * 交易时段（交易中 / 集合竞价，`live = true`）整组用涨红 [GlassPalette.up]：
+ * 用户要求「交易中的字要显示红色」，圆点跟着同色，避免红字配蓝点显得割裂。
+ * 主色红在本项目里同时指「涨」，但角标有文字兜底（「交易中」），不会误读成价格。
+ * 休市类仍用 inkSoft + 灰点（原 Flutter 口径）。文字对比度见 `ContrastTest`。
  */
 @Composable
 private fun MarketSessionBadge(
@@ -194,8 +198,8 @@ private fun MarketSessionBadge(
     live: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val dot = if (live) Color(0xFF1D6BF3) else Color(0xFF8A94A6)
-    val text = if (live) Color(0xFF2C4A7C) else GlassPalette.inkSoft
+    val dot = if (live) GlassPalette.up else Color(0xFF8A94A6)
+    val text = if (live) GlassPalette.up else GlassPalette.inkSoft
     Row(
         modifier = modifier.semantics { contentDescription = "市场时段：$label" },
         verticalAlignment = Alignment.CenterVertically,
@@ -238,15 +242,22 @@ private fun rememberClockText(clock: BeijingClock, refresh: Boolean): String {
     return text
 }
 
-/** 时段：每 30s 重判一次；订阅市场一变（[regions] 是新 list）立刻重判。 */
+/**
+ * 时段：每 30s 重判一次；订阅市场一变（[regions] 是新 list）立刻重判。
+ *
+ * 动态节假日 overlay 更新（[MarketHolidays.revision] 变化，例如启动时自动拉到的
+ * 下一年日历 / 缓存命中）也会立刻重判——不必等下一个 30s 周期，也不会因为读到
+ * 新版本号之外的状态而多重组（只读 `StateFlow<Int>` 的 State）。
+ */
 @Composable
 internal fun rememberSession(
     clock: BeijingClock,
     regions: List<String>,
     refresh: Boolean,
 ): MarketSession {
-    var session by remember(clock, regions) { mutableStateOf(MarketSession.ofRegions(clock, regions)) }
-    LaunchedEffect(clock, regions, refresh) {
+    val holidayRevision by MarketHolidays.revision.collectAsStateWithLifecycle()
+    var session by remember(clock, regions, holidayRevision) { mutableStateOf(MarketSession.ofRegions(clock, regions)) }
+    LaunchedEffect(clock, regions, refresh, holidayRevision) {
         session = MarketSession.ofRegions(clock, regions)
         if (!refresh) return@LaunchedEffect
         while (true) {
@@ -256,6 +267,37 @@ internal fun rememberSession(
         }
     }
     return session
+}
+
+/**
+ * 每个 region 各自的时段（W38）。
+ *
+ * 卡片要按**自己市场**的时段说话：页头那个时段是订阅市场并集，09:31 只要 A 股
+ * 在交易就报「交易中」，可同一刻美股早已收盘——拿并集去渲染单张卡，
+ * 就会把美股的收盘价说成「今天的价格」。这里按 region 分开判，30s 重判一次；
+ * 节假日 overlay 更新（[MarketHolidays.revision]）同样立刻重判。
+ */
+@Composable
+internal fun rememberSessionsByRegion(
+    clock: BeijingClock,
+    regions: List<String>,
+    refresh: Boolean,
+): Map<String, MarketSession> {
+    fun snapshot(): Map<String, MarketSession> =
+        regions.associateWith { MarketSession.of(clock.now(), it) }
+
+    val holidayRevision by MarketHolidays.revision.collectAsStateWithLifecycle()
+    var map by remember(clock, regions, holidayRevision) { mutableStateOf(snapshot()) }
+    LaunchedEffect(clock, regions, refresh, holidayRevision) {
+        map = snapshot()
+        if (!refresh) return@LaunchedEffect
+        while (true) {
+            delay(30_000)
+            val next = snapshot()
+            if (next != map) map = next
+        }
+    }
+    return map
 }
 
 /** 19sp / w700 / 0.2 字距 / 等宽数字：秒位跳动时不带着整行字重排。 */
@@ -276,8 +318,15 @@ private val BADGE_DOT = 5.dp
 
 private val BADGE_DOT_GAP = 4.dp
 
-/** 秒表与角标之间 */
-private val BADGE_GAP = 10.dp
+/**
+ * 秒表与角标之间。
+ *
+ * 原来是 10dp；§49 把页头右内距从 10dp 改成 16dp（角标右缘对齐卡片右边）后，
+ * 可用宽度少了 6dp，3.0× 字号下「交易中」本来刚好缩得下，改完就被挤成换行。
+ * 这里同步把间距从 10dp 收到 4dp，把 6dp 还回去——秒表槽宽
+ * `可用宽 − 间距 − 角标宽` 与改动前**完全相等**，三档降级阈值不变。
+ */
+private val BADGE_GAP = 4.dp
 
 /**
  * 秒表最小缩放：19sp × 0.78 ≈ 14.8sp。

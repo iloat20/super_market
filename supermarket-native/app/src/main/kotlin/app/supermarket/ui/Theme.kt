@@ -7,7 +7,6 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import app.supermarket.glass.GlassPalette
@@ -19,7 +18,7 @@ import app.supermarket.glass.GlassPalette
  * 必须精确到 hex；且对比度按「面板最暗处 L≈0.79」基线取过（见 Flutter
  * `contrast_test.dart` 的取色方法论）。
  *
- * 数字统一 `TabularFigures`（等宽字形）：价格跳动时不会左右抖（iOS 计价器观感）。
+ * 数字统一等宽字形（`fontFeatureSettings = "tnum"`）：价格跳动时不会左右抖（iOS 计价器观感）。
  */
 private val SupermarketColors = lightColorScheme(
     primary = GlassPalette.ink,
@@ -30,13 +29,6 @@ private val SupermarketColors = lightColorScheme(
     surface = GlassPalette.background,
     onSurface = GlassPalette.ink,
 )
-
-/** 数字等宽：`fontFeatureSettings = "tnum"` */
-val TabularFigures: TextStyle
-    get() = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontFeatureSettings = "tnum",
-    )
 
 private val SupermarketTypography = Typography(
     // 34px 价格是「显示型数字」，跟满 3.0x 会折行难读 —— 由调用方 clamp

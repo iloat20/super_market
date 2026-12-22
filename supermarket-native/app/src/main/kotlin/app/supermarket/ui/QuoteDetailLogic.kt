@@ -146,9 +146,6 @@ object QuoteDetailTexts {
     const val ABOVE_PREV = "高于昨收"
     const val BELOW_PREV = "低于昨收"
     const val EQUAL_PREV = "与昨收持平"
-
-    /** 走势源标注：主备切换是静默的，图换源了得能看见。 */
-    fun sourceName(sourceId: String): String = if (sourceId == "sina") "新浪" else "腾讯"
 }
 
 /**
@@ -212,13 +209,17 @@ fun patchTodayBar(bars: List<Kline>, quote: Quote, adjusted: Boolean = false): L
     if (todayLabel < lastDay) return bars
     if (todayLabel == lastDay) {
         // 同一天：用实时值覆盖（接口给的当日 bar 可能是几分钟前的快照）
-        return bars.subList(0, bars.size - 1) + last.copy(
+        val patched = last.copy(
             open = last.open, // 开盘价以 K 线为准，报价的开盘价偶尔为 0
             high = if (adjusted) last.high else maxOf(last.high, todayBar.high),
             low = if (adjusted) last.low else minOf(last.low, todayBar.low),
             close = todayBar.close,
             volume = if (todayBar.volume > 0) todayBar.volume else last.volume,
         )
+        // 补完与原来等值（只有成交额 / 涨跌幅这类不进图的字段变了）：**原样返回同一引用**，
+        // 下游 remember / 强跳过 / Canvas 都能跳过，不会为同一条曲线每 3s 重绘一次。
+        if (patched == last) return bars
+        return bars.subList(0, bars.size - 1) + patched
     }
     return bars + todayBar
 }
@@ -241,6 +242,8 @@ fun patchLatestPrice(points: List<IntradayPoint>, quote: Quote): List<IntradayPo
     val todayLabel = TradingDay.tradingDayOf(timestamp, quote.region).toString()
     // 点位时间没有日期前缀（只有 HH:mm）时无从判跨天，按同日处理
     if (lastDay != null && lastDay != todayLabel) return points
+    // 价格没变：原样返回同一引用（详情的 remember / 强跳过靠引用相等跳过重绘）
+    if (last.price == quote.price) return points
     return points.subList(0, points.size - 1) + last.copy(price = quote.price)
 }
 

@@ -124,8 +124,6 @@ data class StockConfig(
 ) {
     val key: String get() = "$code@$region"
 
-    fun matchesWire(wireSymbol: String): Boolean = wireSymbol == this.wireSymbol
-
     /**
      * 协议写法兜底。**真正的 wire symbol 规则在 `source` 包**（各源不同），
      * 这里只给一个默认参考值，供测试和日志用。

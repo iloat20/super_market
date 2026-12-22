@@ -45,6 +45,9 @@ object SinaKline : KlineSource {
 
     override val id: String get() = "sina"
 
+    /** 协议事实：新浪 K 线只覆盖沪深（`symbol=hk00700` / `gb_aapl` 实测返回 data:null）。 */
+    override fun supports(stock: StockConfig): Boolean = stock.region == "SH" || stock.region == "SZ"
+
     override fun dailyUri(stock: StockConfig, count: Int): URI = _uri(stock, scale = 240, length = count)
 
     override fun intradayUri(stock: StockConfig): URI = _uri(stock, scale = 1, length = 250)

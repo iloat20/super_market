@@ -17,11 +17,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.SubcomposeLayout
@@ -35,11 +32,17 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.supermarket.common.BeijingClock
+import app.supermarket.common.MarketSession
 import app.supermarket.common.SystemBeijingClock
 import app.supermarket.feed.visibleError
 import app.supermarket.glass.GlassPalette
 import app.supermarket.model.Quote
 import app.supermarket.model.StockConfig
+
+/**
+ * 列表卡片左右外边距（dp）。页头的时段角标右缘也要对齐卡片右边，两处共用这一个值。
+ */
+internal val QuoteListGutter = 16.dp
 
 /**
  * 自选列表页（能盯盘 + 页头身份区）。
@@ -61,22 +64,22 @@ fun QuoteListPage(
     onOpenWatchlist: () -> Unit = {},
     onQuoteClick: ((StockConfig) -> Unit)? = null,
 ) {
+    RecompositionProbe.onCompose?.invoke("page")
     val stocks by viewModel.stocks.collectAsStateWithLifecycle()
-    val quotes by viewModel.quotes.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // 行情到达计数：太极每 +1 转一格。
-    // 用 StateFlow 的去重能力：价格没变 → 同一个 map → 不发射 → 不转一格
-    // （收盘 60s 宽限内快照还会来几帧，但价格不变 → 太极不动）。
-    var quoteTicks by remember { mutableIntStateOf(0) }
-    LaunchedEffect(quotes) {
-        if (quotes.isNotEmpty()) quoteTicks++
-    }
+    // 太极计数：**只拿 State 对象、不在这里读 .value** —— 值只在页头子组合里读，
+    // 3s tick 只让页头那一个子组合失效，整页（SubcomposeLayout / LazyColumn）不跟着重组。
+    // 计数本身由 VM 从 `quotes` 派生，页面不再订阅整张报价 Map。
+    val quoteTicks = viewModel.quoteTicks.collectAsStateWithLifecycle()
 
     // 竞价时段判定：与页头角标同一口径（订阅市场并集），30s 刷新一次。
     val regions = remember(stocks) { stocks.map { it.region }.distinct() }
     val session = rememberSession(clock, regions, refresh = true)
+    // 单张卡按**自己市场**的时段说话（W38）：09:13 A 股盘前、美股已收盘，
+    // 两张卡对「这是不是今天的价」的答案是相反的。
+    val regionSessions = rememberSessionsByRegion(clock, regions, refresh = true)
     // 竞价时把整条提示压掉（判断留给状态机，显示只由时段决定）
     val hintText = status.visibleError(session)
 
@@ -117,7 +120,7 @@ fun QuoteListPage(
         val header = subcompose("header") {
             QuoteListHeader(
                 stocks = stocks,
-                ticks = quoteTicks,
+                ticks = quoteTicks.value,
                 clock = clock,
                 onOpenWatchlist = onOpenWatchlist,
                 modifier = Modifier.statusBarsPadding(),
@@ -140,8 +143,8 @@ fun QuoteListPage(
             } else {
                 LazyColumn(
                     contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
+                        start = QuoteListGutter,
+                        end = QuoteListGutter,
                         top = headerSpace,
                         bottom = bottomInset + 12.dp,
                     ),
@@ -152,10 +155,10 @@ fun QuoteListPage(
                     // 固定条会把列表 viewport 又推下去，且滚动时显得像页头的一部分
                     // （Flutter `_buildHints` 同一决策）。
                     //
-                    // W26：**集合竞价（09:15–09:30）不出提示条**。竞价时段数据源
-                    // 常常还没给出开盘参考价（返回 0 / 缺行），引擎会判成「本轮有 N 只
-                    // 没返回行情」，用户看到的就是一条红色「错误」——但它不是故障，
-                    // 是撮合还没成交。价格此时本来就是静止的，提示条只会制造焦虑。
+                    // W26 + W37：**只有连续竞价才出提示条**。盘前 09:13、集合竞价、
+                    // 午休、收盘后、周末，数据源本来就不给新价（返回 0 / 缺行），引擎
+                    // 判「本轮有 N 只没返回行情」是事实，但不是故障——那段时间价格
+                    // 本来就该静止，红条只会制造焦虑。门槛在 [FeedStatus.visibleError]。
                     hintText?.let { message ->
                         item(key = "error-hint") {
                             ErrorHint(message = message, onRetry = viewModel::reconnect)
@@ -163,12 +166,14 @@ fun QuoteListPage(
                     }
                     // key = code@region：防 000001 沪深撞车（Flutter 同纪律）
                     itemsIndexed(stocks, key = { _, s -> s.key }) { index, stock ->
-                        QuoteTile(
+                        QuoteTileHost(
                             stock = stock,
-                            quote = quotes[stock.key] ?: Quote.empty(stock.code, stock.region),
-                            onClick = onQuoteClick?.let { { it(stock) } },
+                            viewModel = viewModel,
                             // 扫光按行错开：五张卡同时扫会被读成「一次故障」
                             sweepDelayMs = index * 60,
+                            // 这只票自己市场的时段：盘前/竞价据此把「0.00%」改成「收盘」
+                            session = regionSessions[stock.region] ?: session,
+                            onQuoteClick = onQuoteClick,
                         )
                     }
                 }
@@ -181,6 +186,46 @@ fun QuoteListPage(
             header.place(0, 0)
         }
     }
+}
+
+/**
+ * 重组探针（**仅测试用**）：生产路径默认 null —— 一次静态字段读取，不分配、不创建对象。
+ *
+ * `RecompositionScopeTest` 借它统计 3s 行情下各组合作用域真正执行了几次：
+ * 整页 scope 不再随 tick 重组；只有页头子组合与**变价**的卡 / 详情弹层才失效。
+ */
+internal object RecompositionProbe {
+    @Volatile
+    @JvmField
+    var onCompose: ((String) -> Unit)? = null
+}
+
+/**
+ * 单张卡的**报价订阅边界**：只有这只票自己的报价变化时才重组这一张卡。
+ *
+ * 以前页面 `collectAsStateWithLifecycle(quotes)` 拿整张 Map，3s 一轮 → 整页 +
+ * 30 张卡全部重组（未变价的票跟着白算 lambda / Brush / Shape）。现在每张卡按
+ * 自己的 key 订阅 [QuoteListViewModel.quoteFor]：等值帧根本不发射，变化也只
+ * 失效这一个 item 的组合作用域。
+ */
+@Composable
+private fun QuoteTileHost(
+    stock: StockConfig,
+    viewModel: QuoteListViewModel,
+    sweepDelayMs: Int,
+    session: MarketSession,
+    onQuoteClick: ((StockConfig) -> Unit)?,
+) {
+    RecompositionProbe.onCompose?.invoke("tile:" + stock.key)
+    val live by remember(stock.key) { viewModel.quoteFor(stock.key) }
+        .collectAsStateWithLifecycle(initialValue = viewModel.quotes.value[stock.key])
+    QuoteTile(
+        stock = stock,
+        quote = live ?: Quote.empty(stock.code, stock.region),
+        onClick = onQuoteClick?.let { cb -> { cb(stock) } },
+        sweepDelayMs = sweepDelayMs,
+        session = session,
+    )
 }
 
 @Composable

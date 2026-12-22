@@ -25,10 +25,12 @@ import app.supermarket.glass.glassHazeSource
 import app.supermarket.glass.rememberGlassHaze
 import app.supermarket.model.Quote
 import app.supermarket.model.StockConfig
+import app.supermarket.store.KlineLoader
 import app.supermarket.ui.GlassProbeScreen
 import app.supermarket.ui.QuoteDetailSheet
 import app.supermarket.ui.QuoteListPage
 import app.supermarket.ui.QuoteListViewModel
+import app.supermarket.ui.RecompositionProbe
 import app.supermarket.ui.SupermarketTheme
 import app.supermarket.ui.WatchlistSheet
 import dagger.hilt.android.AndroidEntryPoint
@@ -97,7 +99,8 @@ private fun SupermarketRoot() {
     // 列表 ViewModel 提到根：页头太极、列表、详情弹层共用同一份订阅与报价流
     val listVm: QuoteListViewModel = viewModel()
     val stocks by listVm.stocks.collectAsStateWithLifecycle()
-    val quotes by listVm.quotes.collectAsStateWithLifecycle()
+    // ⚠️ 根组合**不订阅** `quotes`（整张 Map）：那会让整个根 + 列表页每 3s 重组一遍。
+    // 详情弹层由 [DetailQuoteHost] 只订阅选中那只票的报价流。
 
     // 走势加载器来自 DI 单例（TTL 缓存 + LRU 跨弹层复用）。
     // 以前这里 `remember { KlineLoader(OkHttpGet()) }` 自己又建一个：Hilt 的实例
@@ -135,9 +138,9 @@ private fun SupermarketRoot() {
         // 外壳是 GlassSheetHost（W24）：弹层留在**本窗口内**、与极光底同级，
         // haze 才采得到 source —— ModalBottomSheet 的独立窗口里采不到，只能退回自绘斜面。
         selected?.let { stock ->
-            QuoteDetailSheet(
+            DetailQuoteHost(
                 stock = stock,
-                quote = quotes[stock.key] ?: Quote.empty(stock.code, stock.region),
+                viewModel = listVm,
                 loader = klineLoader,
                 onDismiss = { selected = null },
             )
@@ -152,6 +155,30 @@ private fun SupermarketRoot() {
         }
     }
     }
+}
+
+/**
+ * 详情弹层的**报价订阅边界**：只有选中那只票的报价变化时才重组弹层内容。
+ *
+ * 弹层关闭时零订阅；打开时只订阅 [QuoteListViewModel.quoteFor] 这一只票——
+ * 根组合与列表页不再因为 3s 行情而重组。
+ */
+@Composable
+internal fun DetailQuoteHost(
+    stock: StockConfig,
+    viewModel: QuoteListViewModel,
+    loader: KlineLoader,
+    onDismiss: () -> Unit,
+) {
+    RecompositionProbe.onCompose?.invoke("detail")
+    val live by remember(stock.key) { viewModel.quoteFor(stock.key) }
+        .collectAsStateWithLifecycle(initialValue = viewModel.quotes.value[stock.key])
+    QuoteDetailSheet(
+        stock = stock,
+        quote = live ?: Quote.empty(stock.code, stock.region),
+        loader = loader,
+        onDismiss = onDismiss,
+    )
 }
 
 @Preview(showBackground = true)

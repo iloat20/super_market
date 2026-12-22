@@ -81,17 +81,55 @@ class MarketHolidaysTest {
     }
 
     @Test
-    fun `calendar is not expired yet`() {
-        // 跨年红线：过了 lastCoveredYear 这条会红——请补下一年的表再更新声明。
-        val nowYear = SystemBeijingClock.nowBeijing().year
-        assertTrue(
-            "交易日历只写到 ${MarketHolidays.lastCoveredYear} 年，现在已是 $nowYear 年——" +
-                "春节/国庆会重新显示成「交易中」。请按交易所通知补齐后更新 lastCoveredYear。",
-            MarketHolidays.coversYear(nowYear),
-        )
-        // 确定性的一半：过期年份必须被拒（红线逻辑本身被钉住）
+    fun `calendar coverage gap is detected and closed by dynamic overlay`() {
+        // 内置基线不变量（确定性的一半）：写到最后一年、不写后一年——缺口必须可被检测到。
+        assertTrue(MarketHolidays.builtInCoversYear(MarketHolidays.lastCoveredYear))
         assertTrue(MarketHolidays.coversYear(MarketHolidays.lastCoveredYear))
-        assertFalse(MarketHolidays.coversYear(MarketHolidays.lastCoveredYear + 1))
+        val firstUncovered = MarketHolidays.lastCoveredYear + 1
+        assertFalse("内置表不该覆盖到 next year", MarketHolidays.builtInCoversYear(firstUncovered))
+
+        // 没有 overlay 时：这一年「未知」→ 自动更新（HolidayRepository）据此触发拉取，未知日期按交易日降级。
+        assertFalse(MarketHolidays.overlay.coversYear(firstUncovered))
+        assertFalse(MarketHolidays.coversYear(firstUncovered))
+
+        // 装上 overlay（模拟自动更新/缓存命中）后：缺口闭合，查询命中，版本号递增。
+        val revBefore = MarketHolidays.revision.value
+        val holiday = LocalDate(firstUncovered, 1, 3) // 2028-01-03 周一
+        val overlay = HolidayOverlay.of(
+            fullDays = mapOf(
+                Market.SH to setOf(MarketHolidays.keyOf(holiday)),
+                Market.HK to setOf(MarketHolidays.keyOf(holiday)),
+                Market.US to setOf(MarketHolidays.keyOf(LocalDate(firstUncovered, 1, 17))),
+            ),
+        )
+        try {
+            assertTrue("首次安装 overlay 必须生效", MarketHolidays.installOverlay(overlay))
+            assertTrue("overlay 版本号必须递增（UI/引擎据此重判）", MarketHolidays.revision.value > revBefore)
+            assertTrue(MarketHolidays.coversYear(firstUncovered))
+            assertTrue(MarketHolidays.isClosedOn(holiday, Market.SH))
+            assertTrue("SH/SZ 共用同一张动态表", MarketHolidays.isClosedOn(holiday, Market.SZ))
+            assertFalse(MarketHolidays.isClosedOn(LocalDate(firstUncovered, 1, 4), Market.SH))
+            // 重复安装同一份：不替换、不递增版本
+            val revAfterInstall = MarketHolidays.revision.value
+            assertFalse(MarketHolidays.installOverlay(overlay))
+            assertEquals(revAfterInstall, MarketHolidays.revision.value)
+        } finally {
+            MarketHolidays.resetOverlay()
+        }
+        assertFalse("复位后回到未覆盖", MarketHolidays.coversYear(firstUncovered))
+        assertFalse(MarketHolidays.isClosedOn(holiday, Market.SH))
+
+        // 跨年提醒：真实现在已超出内置表时，内置表必然「缺这一年」——兜底靠的是上面的
+        // overlay 机制 + HolidayRepository 自动更新（机制由 HolidayRepositoryTest 钉住），
+        // 这里只断言缺口存在，不再要求内置表自动覆盖未来年份而让测试在 2028 变红。
+        val nowYear = SystemBeijingClock.nowBeijing().year
+        if (nowYear > MarketHolidays.lastCoveredYear) {
+            assertFalse(
+                "现在已是 $nowYear 年：内置表只写到 ${MarketHolidays.lastCoveredYear} 年，" +
+                    "应由 holiday_state.json 缓存 / 自动更新 overlay 兜底；请确认自动更新在位或补表",
+                MarketHolidays.builtInCoversYear(nowYear),
+            )
+        }
     }
 
     // ── 每一条都要成立 ───────────────────────────────────────

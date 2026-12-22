@@ -87,4 +87,43 @@ class QuoteFreshnessTest {
         assertEquals(5 * 60 * 1000L, QuoteFreshness.STALE_AFTER_MILLIS)
         assertEquals(QuoteFreshness.STALE_AFTER_MILLIS, QuoteFreshness.STALE_AFTER.inWholeMilliseconds)
     }
+
+    // ── W38：盘前把昨收当现价的识别 ─────────────────────────
+
+    private fun flatQuote(price: Double = 16.81) =
+        Quote(code = "01378", price = price, region = "HK", change = 0.0, changePercent = 0.0)
+
+    @Test
+    fun preOpenFlatQuoteIsReadAsLastClose() {
+        // 09:13 的真机：16.81 / 0.00 0.00% —— 一笔成交都没有，这个 0 是占位
+        assertTrue(flatQuote().showsLastCloseOnly(MarketSession.PreOpen))
+        assertTrue(flatQuote().showsLastCloseOnly(MarketSession.CallAuction))
+    }
+
+    @Test
+    fun tradingFlatQuoteKeepsItsZero() {
+        // 盘中真平盘（现价 = 昨收）是有信息量的，不能改口叫「收盘」
+        assertFalse(flatQuote().showsLastCloseOnly(MarketSession.Trading))
+        assertFalse(flatQuote().showsLastCloseOnly(MarketSession.LunchBreak))
+        assertFalse(flatQuote().showsLastCloseOnly(MarketSession.Closed))
+    }
+
+    @Test
+    fun auctionIndicativePriceKeepsItsChange() {
+        // 港股竞价会给真实参考价（涨跌非 0），那种帧照常按涨跌渲染
+        val indicative = Quote(
+            code = "01378",
+            price = 17.02,
+            region = "HK",
+            change = 0.15,
+            changePercent = 0.89,
+        )
+        assertFalse(indicative.showsLastCloseOnly(MarketSession.CallAuction))
+    }
+
+    @Test
+    fun noDataIsNotLastClose() {
+        // 无行情占位走「--」，不归这条规则管
+        assertFalse(flatQuote(price = 0.0).showsLastCloseOnly(MarketSession.PreOpen))
+    }
 }

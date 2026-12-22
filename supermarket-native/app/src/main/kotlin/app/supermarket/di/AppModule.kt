@@ -8,6 +8,7 @@ import app.supermarket.source.SinaCatalog
 import app.supermarket.source.Sources
 import app.supermarket.source.SymbolCatalog
 import app.supermarket.source.SymbolSearch
+import app.supermarket.store.HolidayRepository
 import app.supermarket.store.JsonFileStore
 import app.supermarket.store.KeyValueStore
 import app.supermarket.store.KlineLoader
@@ -118,6 +119,31 @@ object AppModule {
         scope = scope,
         // W36：窗口内 3s、收盘后 60s 宽限、其余时间 0 请求（见 PollCadence）。
         cadence = app.supermarket.feed.SessionAwareCadence,
+    )
+
+    /** 节假日动态覆盖表缓存（派生数据）：独立文件 `holiday_state.json`，**不污染** `user_state.json`。 */
+    @Provides
+    @Singleton
+    @Named("holidayStore")
+    fun provideHolidayStore(@ApplicationContext context: Context): KeyValueStore =
+        JsonFileStore(directory = context.filesDir, fileName = "holiday_state.json")
+
+    /**
+     * 节假日日历自动更新器（F7）：内置表只到 2027，缺失年份按需拉取（A 股 Timor /
+     * 港股 Nager / 美股 NYSE 本地规则），校验后原子装入 [app.supermarket.common.MarketHolidays]
+     * 的 overlay 并落盘。成功安装时回调 `engine.reschedule()`：只重算休市定时器、
+     * **不产生报价请求**。触发在 `QuoteListViewModel`（启动 + 回前台，非阻塞）。
+     */
+    @Provides
+    @Singleton
+    fun provideHolidayRepository(
+        http: HttpGet,
+        @Named("holidayStore") store: KeyValueStore,
+        engine: PollingEngine,
+    ): HolidayRepository = HolidayRepository(
+        http = http,
+        store = store,
+        onOverlayInstalled = { engine.reschedule() },
     )
 
     /** 走势加载器（详情弹层用）：TTL 缓存 + 增量，失败不抛。 */

@@ -3,16 +3,21 @@ package app.supermarket.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,6 +52,7 @@ import kotlin.math.roundToInt
  * 1. 遮罩点击关闭（[detectTapGestures]，不消费给下层）；
  * 2. 返回键关闭（[BackHandler]）；
  * 3. 进出场动画（下往上滑 + 遮罩渐显，退出时先播完再回调 `onDismiss`）。
+ * 外加 §46 补上的第 4 件：**按住顶部横杠往下拖能关掉**（见 [LocalSheetDragHandle]）。
  *
  * 动画用 `offset {}`（布局期位移）而不是 `graphicsLayer { translationY }`：
  * haze 按窗口坐标采样，祖先带 layer 变换会让采样错位（约束 2）。
@@ -61,6 +67,8 @@ fun GlassSheetHost(
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
+    // 下拉跟手位移（px）：只在「按住横杠往下拖」时非 0
+    var dragPx by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(Unit) {
         progress.animateTo(1f, tween(EnterMs, easing = FastOutSlowInEasing))
@@ -82,25 +90,75 @@ fun GlassSheetHost(
     val screenHeightPx = with(LocalDensity.current) {
         LocalConfiguration.current.screenHeightDp.dp.toPx()
     }
+    val dismissPx = with(LocalDensity.current) { DismissDragDp.dp.toPx() }
+
+    // §46：按住横杠往下拖。跟手阶段直接改 state（每帧只挪布局、不重启动画），
+    // 松手后再决定「回弹」还是「顺着惯性滑出去关掉」—— 松手阈值取
+    // 「48dp 或屏高 8%」里大的那个，手指短、滑得浅也不会误关。
+    val dragHandle = Modifier.pointerInput(screenHeightPx, dismissPx) {
+        fun settle(closeIt: Boolean) {
+            val target = if (closeIt) screenHeightPx else 0f
+            if (closeIt) closing = true
+            scope.launch {
+                animate(dragPx, target, animationSpec = tween(if (closeIt) ExitMs else 160)) { v, _ ->
+                    dragPx = v
+                }
+                if (closeIt) onDismiss() else dragPx = 0f
+            }
+        }
+        detectVerticalDragGestures(
+            onVerticalDrag = { change, dy ->
+                change.consume()
+                dragPx = (dragPx + dy).coerceIn(0f, screenHeightPx)
+            },
+            onDragEnd = { settle(dragPx > maxOf(dismissPx, screenHeightPx * 0.08f)) },
+            onDragCancel = { settle(false) },
+        )
+    }
 
     Box(modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) { detectTapGestures { close() } }
-                // 遮罩跟着动画一起淡入淡出：只改 alpha，颜色值仍是 Flutter A05 的 14%
-                .background(scrim.copy(alpha = scrim.alpha * progress.value))
+                // 遮罩跟着动画一起淡入淡出：只改 alpha，颜色值仍是 Flutter A05 的 14%。
+                // 下拉时跟着变淡，手指拖到哪儿、底下的页面就露出来多少。
+                .background(
+                    scrim.copy(
+                        alpha = scrim.alpha * progress.value *
+                            (1f - (dragPx / screenHeightPx).coerceIn(0f, 1f))
+                    )
+                )
         )
         Box(
             Modifier
                 .fillMaxSize()
-                .offset { IntOffset(0, ((1f - progress.value) * screenHeightPx).roundToInt()) },
+                .offset {
+                    IntOffset(
+                        0,
+                        ((1f - progress.value) * screenHeightPx + dragPx).roundToInt(),
+                    )
+                },
             contentAlignment = Alignment.BottomCenter,
         ) {
-            content(close)
+            CompositionLocalProvider(LocalSheetDragHandle provides dragHandle) {
+                content(close)
+            }
         }
     }
 }
+
+/**
+ * 弹层「下拉关闭」手势的入口。
+ *
+ * 外壳负责位移与回弹，横杠（[app.supermarket.ui.SheetHandle]）只需要把这里给出的
+ * `Modifier` 挂到自己身上 —— 两个弹层（详情 / 订阅管理）因此都能拖，
+ * 不用把 drag 状态一路当参数往下传。
+ */
+internal val LocalSheetDragHandle = compositionLocalOf<Modifier> { Modifier }
+
+/** 松手判定的下限：拖过这么远才算「要关」。 */
+private const val DismissDragDp = 48f
 
 private const val EnterMs = 260
 private const val ExitMs = 180

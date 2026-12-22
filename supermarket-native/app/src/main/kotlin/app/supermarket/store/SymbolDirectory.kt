@@ -2,6 +2,7 @@ package app.supermarket.store
 
 import app.supermarket.AppConfig
 import app.supermarket.model.StockConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -77,8 +78,6 @@ class SymbolDirectory(
     /** 最近一次抓取失败的时间（冷却期内不再打免费接口） */
     private var lastFailureAt: Long? = null
 
-    val isLoaded: Boolean get() = _items.value.isNotEmpty() || _status.value is DirectoryStatus.Fresh
-
     val error: String?
         get() = when (val s = _status.value) {
             is DirectoryStatus.Stale -> s.reason
@@ -111,6 +110,8 @@ class SymbolDirectory(
         // 读缓存失败 ≠ 没有缓存：降级成「没有缓存」，继续走网络
         val cache: CatalogCache? = try {
             readCache()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Throwable) {
             null
         }
@@ -132,6 +133,8 @@ class SymbolDirectory(
                 return
             }
             failWith("目录为空", cache)
+        } catch (e: CancellationException) {
+            throw e // 取消不是失败：不许写 Stale/Failed，也不许设冷却
         } catch (e: Throwable) {
             // 边界层必须连 Error 一起拦：解析层的 UnsupportedError 漏出去会打穿调用方
             failWith(e.message ?: "网络异常", cache)

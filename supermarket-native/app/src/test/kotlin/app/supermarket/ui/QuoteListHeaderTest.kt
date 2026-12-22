@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import app.supermarket.common.BEIJING_ZONE
 import app.supermarket.common.BeijingClock
@@ -156,6 +157,34 @@ class QuoteListHeaderTest {
         val b = formatClock(clockAt(2026, 12, 11, 10, 4, 55).now())
         assertEquals("10:04:54", a)
         assertNotEquals(a, b)
+    }
+
+    /**
+     * 时段角标右缘 = 卡片右边（用户截图反馈：角标比卡片多探出一截）。
+     * 卡片右边距就是列表的 contentPadding（[QuoteListGutter]），两处必须同一个值。
+     */
+    @Test
+    fun sessionBadgeRightEdgeAlignsWithCardRightEdge() {
+        rule.setContent {
+            SupermarketTheme {
+                Box(Modifier.fillMaxSize()) {
+                    QuoteListHeader(
+                        stocks = listOf(aShare),
+                        ticks = 0,
+                        clock = clockAt(2026, 12, 11, 10, 4, 54),
+                        refresh = false,
+                    )
+                }
+            }
+        }
+        val root = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        val badge = rule.onNodeWithContentDescription("市场时段：交易中")
+            .fetchSemanticsNode().boundsInRoot
+        val gutterPx = with(rule.density) { QuoteListGutter.toPx() }
+        println("header-badge: badge=$badge root=$root gutter=$gutterPx")
+        check(kotlin.math.abs((root.right - badge.right) - gutterPx) <= 1f) {
+            "角标右缘距屏右 ${root.right - badge.right}px，卡片右边距 ${gutterPx}px，没对齐"
+        }
     }
 }
 

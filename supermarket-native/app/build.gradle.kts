@@ -38,8 +38,13 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         // 与 Flutter 线保持单调：1.0.8 是 36，本版从 37 起；
         // 2.0.1（W35 详情页修复 + W36 休市停轮询）→ 38
-        versionCode = 38
-        versionName = if (devChannel) "2.0.1-dev" else "2.0.1"
+        // 2.0.4（§46 详情图铺满整栏 + 横杠下拉关闭）→ 41
+        // 2.0.5（§47 分时横轴固定一整天）→ 42
+        // 2.0.6（§48 订阅管理拖动排序）→ 43
+        // 2.0.7（§49 时段角标右缘对齐卡片右边）→ 44
+        // 2.0.8（§50 交易中角标改红色）→ 45
+        versionCode = 45
+        versionName = if (devChannel) "2.0.8-dev" else "2.0.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // 与 Flutter 版口径一致：只出 arm64-v8a。

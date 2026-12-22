@@ -1,11 +1,13 @@
 package app.supermarket.source
 
+import app.supermarket.common.BEIJING_ZONE
+import app.supermarket.common.beijingToInstant
 import app.supermarket.core.SinaNative
 import app.supermarket.model.Quote
 import app.supermarket.model.StockConfig
 import app.supermarket.model.TradingStatus
+import kotlinx.datetime.LocalDateTime
 import java.net.URI
-import java.util.GregorianCalendar
 
 /**
  * 新浪财经行情源（公开接口，**不需要任何 Key**）——主备链的主力。
@@ -320,8 +322,9 @@ private fun statusOf(raw: String): TradingStatus = when (raw.trim()) {
 /**
  * 现价 + 昨收 → (涨跌额, 涨跌幅%)。昨收缺失/非正时归零，不除零。
  * 运算顺序与 Dart `change / prevClose * 100` 一致。
+ * `internal`：新浪 / 腾讯同包共用（两份副本逐行相同，合并为一份单出处）。
  */
-private fun deriveChange(price: Double, prevClose: Double?): Pair<Double, Double> {
+internal fun deriveChange(price: Double, prevClose: Double?): Pair<Double, Double> {
     if (prevClose == null || prevClose <= 0.0) return 0.0 to 0.0
     val change = price - prevClose
     return change to change / prevClose * 100
@@ -329,9 +332,9 @@ private fun deriveChange(price: Double, prevClose: Double?): Pair<Double, Double
 
 /**
  * 报文数值字段 → Double。空串、`-`、NaN、Infinity 一律 null
- * （与 Dart `_num` 同义：解析不出就让调用方按「字段缺失」降级）。
+ * （与 Dart `_num` 同义：解析不出就让调用方按「字段缺失」降级）。新浪 / 腾讯共用。
  */
-private fun String.toWireDouble(): Double? =
+internal fun String.toWireDouble(): Double? =
     if (isEmpty()) null else toDoubleOrNull()?.takeIf { it.isFinite() }
 
 /** 日期 + 时间两个字段（A/港股）→ epoch 毫秒。 */
@@ -354,18 +357,26 @@ private fun wireStampMillis(raw: String): Long? {
 }
 
 /**
- * 范围钉死后才建时间。GregorianCalendar 对超界值会**归一化**
- * （13 月 → 次年 1 月、25 点 → 次日），脏行必须在这里判死——漏掉的后果
- * 不是「这行解析失败」，而是一个**未来时间戳**进入只增不减的防倒退棘轮。
- * 界值与腾讯侧 `_isPlausible` 同一组。
+ * 年月日时分秒（**北京挂钟字段**）→ epoch 毫秒。新浪 / 腾讯 / 原生解码路径共用这一份。
+ *
+ * 时区固定 [BEIJING_ZONE]（`BeijingClock` 的不变式：本项目所有行情时间戳同域），
+ * **不读设备默认时区**——设备时区不是北京时，freshness / 未来戳守卫不能跟着漂。
+ *
+ * 范围钉死后才建对象：超界值（13 月 / 25 点）必须在这里判死——漏掉的后果不是
+ * 「这行解析失败」，而是一个**未来时间戳**进入只增不减的防倒退棘轮
+ * （Flutter 侧腾讯路曾漏过这道校验，见 tencent_source.dart 注释）。
+ * 2 月 31 日这类日历上不存在的日期同样判 null，不交给系统「归一化」。界值与腾讯侧历史
+ * `_isPlausible` 同一组。
  */
-private fun checkedMillis(y: Int, mo: Int, d: Int, h: Int, mi: Int, s: Int): Long? {
+internal fun checkedMillis(y: Int, mo: Int, d: Int, h: Int, mi: Int, s: Int): Long? {
     val ok = y in 2000..2100 && mo in 1..12 && d in 1..31 &&
         h in 0..23 && mi in 0..59 && s in 0..59
     if (!ok) return null
-    return GregorianCalendar(y, mo - 1, d, h, mi, s)
-        .apply { set(GregorianCalendar.MILLISECOND, 0) }
-        .timeInMillis
+    return try {
+        beijingToInstant(LocalDateTime(y, mo, d, h, mi, s)).toEpochMilliseconds()
+    } catch (_: IllegalArgumentException) {
+        null
+    }
 }
 
 /**
@@ -421,9 +432,8 @@ private fun nativeStatus(code: Int): TradingStatus = when (code) {
 /**
  * `yyyyMMddHHmmss` 压缩整数 → epoch 毫秒。
  *
- * 原生层只做「严格范围 + 分解」，时区折算仍走 [checkedMillis] 的
- * `GregorianCalendar`（设备默认时区 = 沪深/港股/美股的报文时区口径），
- * 保证两条路径对同一报文得到**同一个毫秒值**。
+ * 原生层只做「严格范围 + 分解」，时区折算仍走 [checkedMillis] 的北京时域
+ * 折算，保证两条路径对同一报文得到**同一个毫秒值**。
  */
 private fun compactMillis(ts: Long): Long? {
     val s = (ts % 100).toInt()

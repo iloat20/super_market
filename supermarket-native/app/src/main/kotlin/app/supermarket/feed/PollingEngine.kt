@@ -6,7 +6,9 @@ import app.supermarket.model.QuoteArbiter
 import app.supermarket.model.StockConfig
 import app.supermarket.net.HttpGet
 import app.supermarket.source.PollingSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Clock
@@ -90,7 +93,11 @@ class PollingEngine(
     /** 每个标的最后一次下发的时间戳（防切源后价格倒退） */
     private val ratchet = mutableMapOf<String, Long>()
 
+    /** 「立即补一轮」唤醒（reconnectNow / updateStocks / resume） */
     private val wakeUp = Channel<Unit>(Channel.CONFLATED)
+
+    /** 「只重算等待时长、不轮询」信号（节假日 overlay 更新，见 [reschedule]） */
+    private val rescheduleSignal = Channel<Unit>(Channel.CONFLATED)
     private val pollLock = Mutex()
     private var loopJob: Job? = null
 
@@ -176,6 +183,18 @@ class PollingEngine(
         wakeOrStart()
     }
 
+    /**
+     * **只重算等待节律，不立即轮询** —— 节假日 overlay 更新（自动拉取/缓存命中）后调用。
+     *
+     * 休市时引擎可能在睡一个很长的定时器（如「睡到下一个交易日 09:15」）；日历一变
+     * （新装上的 overlay 把某天标成休市 / 多放一天）这个定时器就过时了。这里唤醒等待
+     * 循环让它按最新日历重算 `delayOf()`，**不会**调用 `pollOnce()`——所以不会因为
+     * 一次日历更新多发一轮报价请求。循环没在跑（未启动或已暂停）时是 no-op。
+     */
+    fun reschedule() {
+        if (loopJob?.isActive == true) rescheduleSignal.trySend(Unit)
+    }
+
     // ==================== 轮询循环 ====================
 
     /**
@@ -198,12 +217,30 @@ class PollingEngine(
             while (isActive) {
                 pollOnce()
                 if (!isActive) break
-                val wait = delayOf()
-                // CONFLATED 唤醒：reconnectNow / updateStocks 可跳过剩余等待
-                withTimeoutOrNull(wait) { wakeUp.receive() }
+                awaitNextRound()
             }
         }
     }
+
+    /** 等待下一轮：`wakeUp` = 立刻 poll；`rescheduleSignal` = 只按最新日历重算等待；超时 = 到点 poll。 */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun awaitNextRound() {
+        while (currentCoroutineContext().isActive) {
+            val wait = delayOf()
+            // CONFLATED 唤醒：reconnectNow / updateStocks / resume 可跳过剩余等待
+            val wake = withTimeoutOrNull(wait) {
+                select<WakeReason> {
+                    // 两条信号同时挂起时优先 PollNow（有活要干）
+                    wakeUp.onReceive { WakeReason.PollNow }
+                    rescheduleSignal.onReceive { WakeReason.Reschedule }
+                }
+            } ?: return
+            if (wake == WakeReason.PollNow) return
+            // Reschedule：不 poll，回到循环顶部按最新日历重新算 wait
+        }
+    }
+
+    private enum class WakeReason { PollNow, Reschedule }
 
     private fun stopLoop() {
         loopJob?.cancel()
@@ -252,6 +289,8 @@ class PollingEngine(
             try {
                 collected += fetchQuotes(source, targets)
                 primaryOk = true
+            } catch (e: CancellationException) {
+                throw e // 取消不是失败：不许掉进补位/失败计数（与 SinaCatalog 同约定）
             } catch (e: IllegalArgumentException) {
                 // scheme 写错是编码错误，不是可重试的网络失败。
                 // 单独上报，不计失败、不切源、不退避。
@@ -261,6 +300,9 @@ class PollingEngine(
                 primaryError = e
             }
         }
+
+        // 已取消/已暂停就不要再发补位请求（取消发生在主链请求在途时）
+        if (!currentCoroutineContext().isActive || paused) return
 
         // 主链声明覆盖不到的市场（美股）以及这一轮没拿到的美股，由补位源补一次。
         fillFromBackup(collected, snapshot)
@@ -307,6 +349,8 @@ class PollingEngine(
         try {
             collected += fetchQuotes(backup, need)
             backupFailStreak = 0
+        } catch (e: CancellationException) {
+            throw e // 取消不算补位失败，不能污染 backupFailStreak
         } catch (e: Exception) {
             // 补位失败只提示、不切主链；scheme 错同样只是「补位不可用」
             backupFailStreak++
@@ -430,27 +474,49 @@ class PollingEngine(
      * 当前内核覆盖不到几只订阅标的（补位源能兜的不算）；全覆盖返回 null。
      * 第二个分支是补位源自己的健康度：连续失败达到阈值时也要说话。
      * 第三个分支：声明覆盖 ≠ 本轮真的拿到了，漏行也要说话。
+     *
+     * W37：文案必须与卡片上的事实一致。「停在旧价」只有在**真有旧价**时才成立；
+     * 首轮订阅、缓存被清过的票，卡片显示的是「--」，说它「停在旧价」就是假话。
      */
     private fun coverageGap(source: PollingSource, quotes: List<Quote>): String? {
-        val missing = stocks.count { !canServe(it, source) }
-        if (missing > 0) {
-            return "${source.displayName} 不提供 $missing 只标的的行情，它们会停在旧价"
+        val unsupported = stocks.filter { !canServe(it, source) }
+        if (unsupported.isNotEmpty()) {
+            return "${source.displayName} 不提供 ${unsupported.size} 只标的的行情" +
+                parkedSuffix(unsupported)
         }
         val backup = regionBackup
         if (backup != null && backupFailStreak >= AppConfig.POLL_FAILOVER_AFTER) {
-            return "${backup.displayName}（备用源）连续失败，它负责的标的会停在旧价"
+            val served = stocks.filter { it.region in backup.markets }
+            return "${backup.displayName}（备用源）连续失败，它负责的标的" + parkedSuffix(served)
         }
         val got = quotes.map { it.identityKey() }.toSet()
-        val skipped = stocks.count { it.key !in got }
-        if (skipped > 0) {
-            return "本轮有 $skipped 只标的没返回行情，它们会停在旧价"
+        val missing = stocks.filter { it.key !in got }
+        if (missing.isNotEmpty()) {
+            return "本轮有 ${missing.size} 只标的没返回行情" + parkedSuffix(missing)
         }
         return null
+    }
+
+    /**
+     * 这批标的现在「停」在哪儿：有旧价的才叫停在旧价，没拿到过报价的要说还没有报价。
+     * 两者都有时分开计数——一句话里既不能说谎，也不能把两种情况糊成一句。
+     */
+    private fun parkedSuffix(symbols: List<StockConfig>): String {
+        if (symbols.isEmpty()) return ""
+        val parked = symbols.count { _quotes.value.containsKey(it.key) }
+        return when {
+            parked == 0 -> "，暂时还没有报价"
+            parked == symbols.size -> "，它们会停在旧价"
+            else -> "，其中 $parked 只会停在旧价"
+        }
     }
 
     private fun pruneRatchet() {
         val keep = stocks.map { it.key }.toSet()
         ratchet.keys.retainAll(keep)
+        // 报价缓存与棘轮同口径裁剪：被移除的标的不留旧价（不变量「quotes 只含当前订阅」；
+        // 重新加回时也不会先闪一轮旧价，Map 不随增删次数单调增长）。
+        _quotes.update { map -> map.filterKeys { it in keep } }
     }
 
     private companion object {

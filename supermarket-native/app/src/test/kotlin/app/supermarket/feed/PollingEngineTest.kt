@@ -454,6 +454,59 @@ class PollingEngineTest {
         )
     }
 
+    @Test
+    fun `gap wording says no quote yet when nothing was ever cached`() = runTest {
+        val http = FakeHttp()
+        // 只回 SH 那只：SZ 从头到尾没拿到过价，卡片上是「--」
+        val source = FakeSource(id = "sina", onBatch = { listOf(quoteOf("600519", "SH", price = 10.0)) })
+        val engine = PollingEngine(
+            chain = listOf(source),
+            regionBackup = null,
+            http = http,
+            clock = FakeClock(),
+            scope = backgroundScope,
+        )
+        engine.start(listOf(sz, sh))
+        runCurrent()
+
+        val gap = engine.status.value.lastError
+        assertNotNull("漏行要提示", gap)
+        assertTrue("没缓存过就不能说「停在旧价」，实际 $gap", gap!!.contains("暂时还没有报价"))
+        assertFalse("没有旧价可停，实际 $gap", gap.contains("停在旧价"))
+    }
+
+    @Test
+    fun `gap wording says parked on old price only for symbols that already had one`() = runTest {
+        val http = FakeHttp()
+        var round = 0
+        val source = FakeSource(id = "sina", onBatch = {
+            round++
+            // 第一轮两只都回；第二轮起 SZ 漏行，但它已有缓存价
+            if (round == 1) {
+                listOf(quoteOf("000001", "SZ"), quoteOf("600519", "SH"))
+            } else {
+                listOf(quoteOf("600519", "SH"))
+            }
+        })
+        val engine = PollingEngine(
+            chain = listOf(source),
+            regionBackup = null,
+            http = http,
+            clock = FakeClock(),
+            scope = backgroundScope,
+        )
+        engine.start(listOf(sz, sh))
+        runCurrent()
+        assertNull("第一轮全覆盖", engine.status.value.lastError)
+
+        advanceTimeBy(3_000)
+        runCurrent()
+
+        val gap = engine.status.value.lastError
+        assertNotNull("第二轮漏行要提示", gap)
+        assertTrue("有缓存价才是「停在旧价」，实际 $gap", gap!!.contains("它们会停在旧价"))
+    }
+
     // ── updateStocks ──────────────────────────────────────
 
     @Test

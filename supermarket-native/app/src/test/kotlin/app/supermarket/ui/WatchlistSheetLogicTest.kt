@@ -85,6 +85,40 @@ class WatchlistSheetLogicTest {
     }
 
     @Test
+    fun `move reorders to the final index and clamps out-of-range targets`() {
+        val list = listOf(moutai, pufa, cmb)
+        assertEquals(
+            listOf(pufa.key, moutai.key, cmb.key),
+            WatchlistSheetLogic.move(list, 0, 1).map { it.key },
+        )
+        assertEquals(
+            listOf(cmb.key, moutai.key, pufa.key),
+            WatchlistSheetLogic.move(list, 2, 0).map { it.key },
+        )
+        // 目标越过末尾 → 夹到末尾；负数 → 夹到开头
+        assertEquals(
+            listOf(pufa.key, cmb.key, moutai.key),
+            WatchlistSheetLogic.move(list, 0, 99).map { it.key },
+        )
+        assertEquals(
+            listOf(cmb.key, moutai.key, pufa.key),
+            WatchlistSheetLogic.move(list, 2, -5).map { it.key },
+        )
+    }
+
+    @Test
+    fun `move is a no-op returning the same instance for invalid or in-place moves`() {
+        val list = listOf(moutai, pufa, cmb)
+        assertTrue(WatchlistSheetLogic.move(list, 0, 0) === list)
+        assertTrue(WatchlistSheetLogic.move(list, -1, 1) === list)
+        assertTrue(WatchlistSheetLogic.move(list, 3, 0) === list)
+        val single = listOf(moutai)
+        assertTrue(WatchlistSheetLogic.move(single, 0, 0) === single)
+        val empty = emptyList<StockConfig>()
+        assertTrue(WatchlistSheetLogic.move(empty, 0, 1) === empty)
+    }
+
+    @Test
     fun `hand typed code maps to market, unsupported codes give null`() {
         assertEquals("SH", WatchlistSheetLogic.addByCode("600519")?.region)
         assertEquals("SZ", WatchlistSheetLogic.addByCode("000001")?.region)
